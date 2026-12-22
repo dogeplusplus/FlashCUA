@@ -85,4 +85,4 @@ if [[ "$OS" == "Darwin" && "$OPEN_APP" -eq 1 ]]; then
 fi
 
 export LIVENET="$LIVENET_LIB"
-exec "$VENV/bin/python" "$ROOT/live/local_server.py" "${SERVER_ARGS[@]}"
+exec "$VENV/bin/python" "$ROOT/live/local_server.py" ${SERVER_ARGS[@]+"${SERVER_ARGS[@]}"}
