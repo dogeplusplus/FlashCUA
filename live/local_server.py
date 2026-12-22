@@ -962,7 +962,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--asr", choices=["none", "parakeet", "openai"], default=os.environ.get("FLASHCUA_ASR", "none"), help="Local server-side ASR backend (default: none; use 'parakeet' for parakeet-mlx or 'openai' for /v1/audio/transcriptions)")
     p.add_argument("--asr-model", default=os.environ.get("FLASHCUA_ASR_MODEL", ""), help="ASR model ID (default: mlx-community/parakeet-tdt-0.6b-v2 for parakeet, whisper-1 for openai)")
     p.add_argument("--asr-url", default=os.environ.get("FLASHCUA_ASR_URL", ""), help="OpenAI-compatible transcription URL (default: <base-url>/audio/transcriptions)")
-    p.add_argument("--asr-silence-ms", type=float, default=450.0, help="Silence duration in ms to finalize a spoken sentence (default: 450)")
+    p.add_argument("--asr-silence-ms", type=float, default=550.0, help="Silence duration in ms to finalize a complete sentence (default: 550; extends to 1200ms if sentence looks incomplete)")
     return p.parse_args()
 
 
