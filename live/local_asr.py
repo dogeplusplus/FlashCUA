@@ -110,14 +110,16 @@ class LocalASRWorker:
         backend: ParakeetBackend | OpenAIASRBackend,
         on_words: Callable[[str], None],
         on_sentence: Callable[[str, float, float], None],
-        silence_ms: float = 450.0,
+        silence_ms: float = 550.0,
+        incomplete_silence_ms: float = 1200.0,
         partial_interval_ms: float = 320.0,
-        max_utterance_s: float = 15.0,
+        max_utterance_s: float = 20.0,
     ):
         self.backend = backend
         self.on_words = on_words
         self.on_sentence = on_sentence
         self.silence_ms = silence_ms
+        self.incomplete_silence_ms = max(silence_ms, incomplete_silence_ms)
         self.partial_interval_ms = partial_interval_ms
         self.max_samples = int(max_utterance_s * SAMPLE_RATE)
 
@@ -148,11 +150,30 @@ class LocalASRWorker:
         last_sound_t = 0.0
         last_partial_at = 0.0
         sent_prefix = ""
+        last_partial = ""
         utt: list[np.ndarray] = []
         utt_samples = 0
 
+        # Trailing words that strongly indicate the speaker paused mid-thought.
+        _INCOMPLETE_TAIL = {
+            "and", "or", "but", "then", "so", "to", "for", "with", "in", "on",
+            "at", "of", "the", "a", "an", "that", "which", "if", "when", "into",
+        }
+
+        def looks_incomplete(text: str) -> bool:
+            s = text.strip()
+            if not s:
+                return False
+            if s.endswith((",", "-", "—", ":")):
+                return True
+            last_word = s.rstrip(".?!").split()[-1].lower() if s.rstrip(".?!").split() else ""
+            if last_word in _INCOMPLETE_TAIL:
+                return True
+            # Parakeet TDT emits terminal punctuation when a sentence is complete.
+            return not s.endswith((".", "?", "!"))
+
         def finalize(t_end: float) -> None:
-            nonlocal talking, loud_ms, silent_ms, sent_prefix, utt, utt_samples
+            nonlocal talking, loud_ms, silent_ms, sent_prefix, last_partial, utt, utt_samples
             if not utt:
                 talking = False
                 return
@@ -162,6 +183,7 @@ class LocalASRWorker:
             loud_ms = 0.0
             silent_ms = 0.0
             sent_prefix = ""
+            last_partial = ""
             if len(audio) < int(0.20 * SAMPLE_RATE):
                 return
             t0 = time.perf_counter()
@@ -230,11 +252,13 @@ class LocalASRWorker:
                     isinstance(self.backend, ParakeetBackend)
                     and (now_s - last_partial_at) * 1e3 >= self.partial_interval_ms
                     and utt_samples >= int(0.35 * SAMPLE_RATE)
-                    and silent_ms < self.silence_ms
+                    and silent_ms < self.incomplete_silence_ms
                 ):
                     last_partial_at = now_s
                     try:
                         partial = self.backend.transcribe(np.concatenate(utt))
+                        if partial:
+                            last_partial = partial
                         if partial and partial.startswith(sent_prefix) and len(partial) > len(sent_prefix):
                             delta = partial[len(sent_prefix):]
                             sent_prefix = partial
@@ -242,7 +266,14 @@ class LocalASRWorker:
                     except Exception:
                         pass
 
-                if silent_ms >= self.silence_ms or utt_samples >= self.max_samples:
+                # Smart endpointing: wait longer when the utterance looks unfinished
+                # (e.g. ends with "and" or has no terminal punctuation yet).
+                needed_silence = (
+                    self.incomplete_silence_ms
+                    if isinstance(self.backend, ParakeetBackend) and looks_incomplete(last_partial)
+                    else self.silence_ms
+                )
+                if silent_ms >= needed_silence or utt_samples >= self.max_samples:
                     finalize(t_ms)
 
 
