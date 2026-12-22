@@ -369,7 +369,7 @@ class Turn:
 class LocalSession:
     """One live FlashCUA session backed by a local OpenAI-compatible VLM API."""
 
-    def __init__(self, client: httpx.AsyncClient, link: wire.Link, cfg: dict[str, Any]):
+    def __init__(self, client: httpx.AsyncClient, link: wire.Link, cfg: dict[str, Any], asr_backend=None):
         self.client = client
         self.link = link
         self.cfg = cfg
@@ -407,6 +407,15 @@ class LocalSession:
         self.settle = float(cfg.get("settle_ms", 0.0))
 
         self.extra_kwargs_supported = True
+        self.asr = None
+        if asr_backend is not None:
+            import local_asr
+            self.asr = local_asr.LocalASRWorker(
+                asr_backend,
+                on_words=lambda delta: self.link.send(wire.LOG, wire.ctrl(words=delta)),
+                on_sentence=self._heard,
+                silence_ms=float(cfg.get("asr_silence_ms", 450.0)),
+            )
         self._build_system_prompt()
         threading.Thread(target=self._receive, daemon=True).start()
 
@@ -444,10 +453,9 @@ class LocalSession:
                 elif kind == wire.CTRL:
                     self.loop.call_soon_threadsafe(self._ctrl, t, b)
                 elif kind == wire.AUDIO:
-                    # Server-side ASR is disabled in local mode; macOS client uses voice=mac.
-                    pass
-        except ConnectionError:
-            pass
+                    if self.asr is not None:
+                        self.asr.push(b)
+        except ConnectionError: pass
         except Exception:
             import traceback
             traceback.print_exc()
@@ -517,6 +525,10 @@ class LocalSession:
             self.resting = False
             self.hold = 0.0
             self.wake.set()
+
+    def _heard(self, text: str, t_last: float, t_end: float) -> None:
+        self.link.send(wire.LOG, wire.ctrl(heard=text, last=t_last, end=t_end))
+        self.loop.call_soon_threadsafe(self._say, now(), t_end, text)
 
     def _ctrl(self, t: float, b: bytes) -> None:
         m = json.loads(b)
@@ -835,9 +847,9 @@ class LocalSession:
         self.link.send(wire.LOG, wire.ctrl(turn=rec))
 
 
-def write_endpoint_file(path: Path, port: int, key: str) -> None:
+def write_endpoint_file(path: Path, port: int, key: str, asr_enabled: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = {"relay": f"127.0.0.1:{port}", "key": key, "asr": "0"}
+    data = {"relay": f"127.0.0.1:{port}", "key": key, "asr": "1" if asr_enabled else "0"}
     path.write_text(json.dumps(data, indent=2) + "\n")
     try:
         os.chmod(path, 0o600)
@@ -850,9 +862,16 @@ async def serve(cfg: dict[str, Any]) -> None:
     key = os.environ.get("LIVE_KEY") or cfg.get("key") or secrets.token_hex(16)
     os.environ["LIVE_KEY"] = key
 
+    asr_backend = None
+    if cfg.get("asr", "none") not in ("none", "off", "mac"):
+        import local_asr
+        asr_backend = local_asr.build_asr_backend(
+            cfg["asr"], cfg.get("asr_model", ""), cfg.get("asr_url", ""), cfg.get("api_key", "")
+        )
+
     if cfg.get("endpoint"):
         ep = Path(cfg["endpoint"]).expanduser()
-        write_endpoint_file(ep, cfg["port"], key)
+        write_endpoint_file(ep, cfg["port"], key, asr_enabled=asr_backend is not None)
         print(f"[local] wrote endpoint config to {ep}", flush=True)
 
     net = wire.Net(livenet_path)
@@ -871,7 +890,7 @@ async def serve(cfg: dict[str, Any]) -> None:
         f"[local] FlashCUA local server listening on 127.0.0.1:{cfg['port']}\n"
         f"[local] backend : {cfg['base_url']}\n"
         f"[local] model   : {cfg['model']}\n"
-        f"[local] coords  : {cfg['coords']} | thinking: {cfg['thinking']} | max_images: {cfg['max_images']}\n"
+        f"[local] coords  : {cfg['coords']} | thinking: {cfg['thinking']} | max_images: {cfg['max_images']} | asr: {cfg['asr']}\n"
         f"[local] ready — open Live.app and type a request (Esc to stop).",
         flush=True,
     )
@@ -898,12 +917,14 @@ async def serve(cfg: dict[str, Any]) -> None:
                     current_task.cancel()
 
             print("[local] client connected", flush=True)
-            current_sess = LocalSession(client, link, cfg)
+            current_sess = LocalSession(client, link, cfg, asr_backend=asr_backend)
 
             async def run_and_close(sess: LocalSession, lnk: wire.Link) -> None:
                 try:
                     await sess.run()
                 finally:
+                    if sess.asr is not None:
+                        sess.asr.close()
                     if cfg.get("log_dir") and sess.log:
                         log_dir = Path(cfg["log_dir"]).expanduser()
                         log_dir.mkdir(parents=True, exist_ok=True)
@@ -938,6 +959,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--no-timing", action="store_true", help="Disable post-action elapsed-time stamps")
     p.add_argument("--endpoint", default="~/live/endpoint.json", help="Path to write Live.app endpoint.json (empty string to skip)")
     p.add_argument("--log-dir", default="", help="Optional directory to save session JSON logs")
+    p.add_argument("--asr", choices=["none", "parakeet", "openai"], default=os.environ.get("FLASHCUA_ASR", "none"), help="Local server-side ASR backend (default: none; use 'parakeet' for parakeet-mlx or 'openai' for /v1/audio/transcriptions)")
+    p.add_argument("--asr-model", default=os.environ.get("FLASHCUA_ASR_MODEL", ""), help="ASR model ID (default: mlx-community/parakeet-tdt-0.6b-v2 for parakeet, whisper-1 for openai)")
+    p.add_argument("--asr-url", default=os.environ.get("FLASHCUA_ASR_URL", ""), help="OpenAI-compatible transcription URL (default: <base-url>/audio/transcriptions)")
+    p.add_argument("--asr-silence-ms", type=float, default=450.0, help="Silence duration in ms to finalize a spoken sentence (default: 450)")
     return p.parse_args()
 
 
@@ -970,6 +995,10 @@ def main() -> None:
         "timing": not args.no_timing,
         "endpoint": args.endpoint,
         "log_dir": args.log_dir,
+        "asr": args.asr,
+        "asr_model": args.asr_model,
+        "asr_url": args.asr_url or f"{args.base_url.rstrip('/')}/audio/transcriptions",
+        "asr_silence_ms": args.asr_silence_ms,
         "one": True,
         "keep_waits": True,
         "after_action": True,
