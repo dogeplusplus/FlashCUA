@@ -1,8 +1,5 @@
 # Running FlashCUA Locally on macOS (Apple Silicon / oMLX / OpenAI-Compatible VLMs)
 
-> [!WARNING]
-> **Work in Progress:** This local macOS backend has only been verified with headless build and synthetic-frame QUIC tests so far. Live interactive desktop sessions with `Live.app` have not been tested yet — expect rough edges and use with caution (press **Escape** at any time to stop).
-
 Run FlashCUA **100% locally on a Mac** with **zero Modal, cloud GPU, vLLM, PyTorch, or CUDA dependencies**.
 
 This local backend connects the native macOS Swift overlay (`live/mac/Live.app`) over localhost QUIC (`live/net`) to a lightweight Python bridge (`live/local_server.py`) that streams turns to any local OpenAI-compatible Vision-Language Model server — including **[oMLX](https://github.com/jundot/omlx)**, **LM Studio**, **Ollama**, **llama.cpp**, or **mlx-vlm**.
@@ -34,17 +31,15 @@ FlashCUA's prompt and RIL format work best with the same VLM families evaluated 
 
 ## Quickstart
 
-Start your local VLM server (for oMLX, make sure it is listening on `http://127.0.0.1:8000`), then run:
+Start your local VLM server (for oMLX, make sure it is listening on `http://127.0.0.1:8000`), then build once:
 
 ```bash
-live/local.sh --open
+live/local.sh --build --open
 ```
 
-On the first run, `live/local.sh` will automatically:
-1. Compile the Rust QUIC transport (`live/net/target/release/liblivenet.dylib` and `liblivenet.a`).
-2. Build and ad-hoc sign `live/mac/Live.app` (statically linked against `liblivenet.a`).
-3. Create a lightweight `.venv-local` with only `av`, `httpx`, `numpy`, and `Pillow`.
-4. Auto-discover a VLM from `http://127.0.0.1:8000/v1/models`, write `~/live/endpoint.json` (`chmod 600`), start `live/local_server.py`, and launch `Live.app`.
+Once built, **`live/mac/Live.app` is self-contained** — you can double-click it directly (or copy it to `/Applications` and launch it from Spotlight just like `oMLX.app`) with **no terminal or shell script needed**:
+- `Live.app` automatically starts and stops the local backend in the background and shows a **FlashCUA icon in the macOS menu bar**.
+- Click the menu bar icon to switch between discovered models from `/v1/models`, toggle **Parakeet MLX** vs **macOS Built-in** voice, view the server log (`~/Library/Logs/FlashCUA-local.log`), or quit cleanly.
 
 ### macOS Permissions
 

@@ -372,7 +372,11 @@ final class KeyPanel: NSPanel { override var canBecomeKey: Bool { true } }
     static func run() {
         let app = NSApplication.shared; app.setActivationPolicy(.accessory); model.testWindow = opt("window").flatMap { pid_t($0) }; model.testSound = opt("hear")
         let p = makePanel(); let v = p.contentView!
-        if opt("shots") == nil && !args.contains("--fuzz") { p.orderFrontRegardless() }; panel = p; model.start()
+        if opt("shots") == nil && !args.contains("--fuzz") {
+            LocalBridge.shared.bootstrap(model: model)
+            p.orderFrontRegardless()
+        }
+        panel = p; model.start()
         if args.contains("--fuzz"), let w = model.testWindow, let i = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]])?.first(where: { $0[kCGWindowOwnerPID as String] as? pid_t == w && (($0[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0) > 200 }), let r = CGRect(dictionaryRepresentation: i[kCGWindowBounds as String] as! CFDictionary) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Fuzz.run(pid: w, area: r, count: Int(num("count", 3000))) { exit(0) } }
         }
