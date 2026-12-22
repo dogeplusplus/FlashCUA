@@ -67,6 +67,7 @@ __pycache__/
 !/live/*.sh
 !/live/*.md
 !/live/prompt.txt
+!/live/requirements-local.txt
 !/live/vllm.patch
 !/live/VLLM_BASE
 !/live/backends/
@@ -126,6 +127,7 @@ __pycache__/
 **/.dev/
 **/.build/
 **/.venv/
+**/.venv-local/
 **/out/
 **/target/
 **/__pycache__/
