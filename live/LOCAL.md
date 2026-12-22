@@ -1,5 +1,8 @@
 # Running FlashCUA Locally on macOS (Apple Silicon / oMLX / OpenAI-Compatible VLMs)
 
+> [!WARNING]
+> **Work in Progress:** This local macOS backend has only been verified with headless build and synthetic-frame QUIC tests so far. Live interactive desktop sessions with `Live.app` have not been tested yet — expect rough edges and use with caution (press **Escape** at any time to stop).
+
 Run FlashCUA **100% locally on a Mac** with **zero Modal, cloud GPU, vLLM, PyTorch, or CUDA dependencies**.
 
 This local backend connects the native macOS Swift overlay (`live/mac/Live.app`) over localhost QUIC (`live/net`) to a lightweight Python bridge (`live/local_server.py`) that streams turns to any local OpenAI-compatible Vision-Language Model server — including **[oMLX](https://github.com/jundot/omlx)**, **LM Studio**, **Ollama**, **llama.cpp**, or **mlx-vlm**.
