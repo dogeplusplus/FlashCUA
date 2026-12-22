@@ -143,7 +143,7 @@ class LocalASRWorker:
         preroll_samples = 0
         preroll_max = int(0.30 * SAMPLE_RATE)
 
-        floor_db = -55.0
+        floor_db = -60.0
         talking = False
         loud_ms = 0.0
         silent_ms = 0.0
@@ -212,7 +212,13 @@ class LocalASRWorker:
             dur_ms = (len(pcm) / SAMPLE_RATE) * 1e3
             rms = float(np.sqrt(np.mean(pcm * pcm) + 1e-12))
             db = 20.0 * np.log10(rms + 1e-12)
-            thresh = max(floor_db + 10.0, -40.0)
+            # Match Ears.swift's asymmetric room-noise tracker: drop fast on quiet,
+            # creep up very slowly so soft speech never raises the noise floor.
+            if db < floor_db:
+                floor_db = max(-70.0, 0.3 * db + 0.7 * floor_db)
+            else:
+                floor_db = min(floor_db + 0.02, -32.0)
+            thresh = max(floor_db + 11.0, -52.0)
             is_speech = db > thresh
 
             if not talking:
@@ -224,10 +230,11 @@ class LocalASRWorker:
                 if is_speech:
                     loud_ms += dur_ms
                     last_sound_t = t_ms
-                    if loud_ms >= 60.0:
+                    if loud_ms >= 40.0:
                         talking = True
                         silent_ms = 0.0
                         sent_prefix = ""
+                        last_partial = ""
                         last_partial_at = time.perf_counter()
                         utt = list(preroll)
                         utt_samples = preroll_samples
@@ -235,8 +242,6 @@ class LocalASRWorker:
                         preroll_samples = 0
                 else:
                     loud_ms = max(0.0, loud_ms - dur_ms * 0.5)
-                    # Slowly track ambient noise floor when quiet
-                    floor_db = float(np.clip(0.97 * floor_db + 0.03 * db, -65.0, -30.0))
             else:
                 utt.append(pcm)
                 utt_samples += len(pcm)
