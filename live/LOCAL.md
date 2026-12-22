@@ -59,7 +59,13 @@ Grant both in **System Settings → Privacy & Security**, then restart `Live.app
 - **Type** an instruction into the pill and press **Return**.
 - Press **Escape** at any time to immediately stop the agent and release any held keys/mouse buttons.
 - Hover over the pill and click **×** to pause; click **×** again while paused to quit.
-- For **local macOS voice input** (no cloud ASR server required), enable Apple's on-device recognizer:
+- For **high-accuracy low-latency local voice (Parakeet MLX)** (~50–60 ms transcription on Apple Silicon):
+  ```bash
+  uv pip install --python .venv-local/bin/python parakeet-mlx
+  live/local.sh --asr parakeet --open
+  ```
+  *(Make sure macOS recognizer override is not set: `defaults delete dev.openlive.mac voice 2>/dev/null || true`.)*
+- Or for **Apple's built-in on-device recognizer** (zero extra RAM/downloads):
   ```bash
   defaults write "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' live/mac/Info.plist)" voice mac
   ```
@@ -99,6 +105,9 @@ live/local.sh --build --open
 | `--small` | `448x308` | Downscaled resolution for older screenshots in history |
 | `--jpeg-quality` | `85` | JPEG quality for screenshots sent to the local VLM |
 | `--port` | `9000` | Local QUIC/TCP rendezvous port (`LIVE_PORT`) |
+| `--asr` | `none` | Local server-side ASR: `none`, `parakeet` (`parakeet-mlx`), or `openai` (`/v1/audio/transcriptions`) |
+| `--asr-model` | auto | ASR model ID (`mlx-community/parakeet-tdt-0.6b-v2` for Parakeet, `whisper-1` for OpenAI) |
+| `--asr-silence-ms` | `450` | End-of-sentence silence cutoff in ms |
 | `--log-dir` | *(off)* | Directory to save session JSON logs |
 
 ---
