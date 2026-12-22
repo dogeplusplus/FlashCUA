@@ -395,6 +395,7 @@ class LocalSession:
         self.resyncs = 0
 
         self.turns: list[Turn] = []
+        self.cut = 0
         self.log: list[dict[str, Any]] = []
         self.base = (0, 0.0)
         self.errors: dict[int, list[str]] = {}
@@ -577,12 +578,22 @@ class LocalSession:
     def _build_messages(self, f: Frame | None, say: str, stamp: str) -> list[dict[str, Any]]:
         msgs: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt}]
         max_images = int(self.cfg["max_images"])
-        # Keep only the most recent (max_images - 1) historical screenshots so total images <= max_images
-        keep_hist_from = max(0, len(self.turns) - max(0, max_images - (1 if f is not None else 0)))
+        # Collapse screenshots in batches rather than sliding by 1 each turn so
+        # the message prefix stays stable and hits the local backend's KV cache.
+        active_imgs = sum(1 for tr in self.turns[self.cut:] if tr.frame_small_b64 is not None) + (1 if f is not None else 0)
+        if active_imgs > max_images:
+            keep = max(1, max_images // 2)
+            kept = 1 if f is not None else 0
+            new_cut = len(self.turns)
+            while new_cut > self.cut and kept < keep:
+                new_cut -= 1
+                if self.turns[new_cut].frame_small_b64 is not None:
+                    kept += 1
+            self.cut = new_cut
 
         for i, turn in enumerate(self.turns):
             parts: list[dict[str, Any]] = []
-            if turn.frame_small_b64 is not None and i >= keep_hist_from:
+            if turn.frame_small_b64 is not None and i >= self.cut:
                 parts.append({"type": "image_url", "image_url": {"url": turn.frame_small_b64}})
             elif turn.frame_small_b64 is not None:
                 parts.append({"type": "text", "text": GONE})
@@ -794,6 +805,8 @@ class LocalSession:
                 while len(self.turns) > max_turns:
                     drop = next((i for i, tr in enumerate(self.turns[:-4]) if not tr.say), 0)
                     del self.turns[drop]
+                    if drop < self.cut:
+                        self.cut = max(0, self.cut - 1)
 
         if re.search(r"(^|[>«])(done|fail|answer)!", "«" + body):
             self.resting = True
@@ -912,13 +925,13 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--model", default=os.environ.get("FLASHCUA_MODEL", ""), help="Model ID (auto-discovers first VLM from /models if omitted)")
     p.add_argument("--port", type=int, default=int(os.environ.get("LIVE_PORT", "9000")), help="Local QUIC/TCP rendezvous port (default: 9000)")
     p.add_argument("--coords", default=os.environ.get("FLASHCUA_COORDS", "auto"), help="Coordinate space: auto (0..999), 1000, qwen4 (1280x720->1280x736), or WxH")
-    p.add_argument("--thinking", choices=["off", "low", "medium", "high", "auto"], default=os.environ.get("FLASHCUA_THINKING", "off"), help="Reasoning mode (default: off for lowest latency)")
-    p.add_argument("--max-images", type=int, default=8, help="Max screenshots kept in context before collapsing older ones (default: 8)")
+    p.add_argument("--thinking", choices=["off", "low", "medium", "high", "auto"], default=os.environ.get("FLASHCUA_THINKING", "auto"), help="Reasoning mode (default: auto -> low for Qwen4, off for others)")
+    p.add_argument("--max-images", type=int, default=12, help="Max screenshots kept in context before batch-collapsing older ones (default: 12)")
     p.add_argument("--max-turns", type=int, default=40, help="Max conversation turns retained in history (default: 40)")
     p.add_argument("--small", default="448x308", help="Downscaled WxH size for older screenshots in history (default: 448x308)")
     p.add_argument("--jpeg-quality", type=int, default=85, help="JPEG quality for screenshots (default: 85)")
-    p.add_argument("--max-tokens", type=int, default=256, help="Max tokens per turn (default: 256)")
-    p.add_argument("--temperature", type=float, default=0.2, help="Sampling temperature (default: 0.2)")
+    p.add_argument("--max-tokens", type=int, default=512, help="Max tokens per turn (default: 512)")
+    p.add_argument("--temperature", type=float, default=0.7, help="Sampling temperature (default: 0.7)")
     p.add_argument("--top-p", type=float, default=0.95, help="Sampling top_p (default: 0.95)")
     p.add_argument("--machine", default="a Mac", help="Machine description in system prompt (default: 'a Mac')")
     p.add_argument("--words", action="store_true", help="Ask the model for a short sentence before each RIL program")
@@ -934,13 +947,17 @@ def main() -> None:
     if not sm:
         raise SystemExit(f"Invalid --small size {args.small!r}; expected WxH (e.g. 448x308)")
     model = args.model or discover_model(args.base_url, args.api_key)
+    thinking = args.thinking
+    if thinking == "auto":
+        # Qwen4 needs brief reasoning ("low") to emit RIL reliably without prose loops.
+        thinking = "low" if "qwen4" in model.lower() else "off"
     cfg = {
         "base_url": args.base_url,
         "api_key": args.api_key,
         "model": model,
         "port": args.port,
         "coords": args.coords,
-        "thinking": args.thinking,
+        "thinking": thinking,
         "max_images": args.max_images,
         "max_turns": args.max_turns,
         "small": (int(sm[1]), int(sm[2])),
