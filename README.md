@@ -1,3 +1,5 @@
+> **Local macOS / Apple Silicon fork:** This fork of [Pranjal2041/flashcua](https://github.com/Pranjal2041/flashcua) adds a 100% local backend ([`live/local_server.py`](live/local_server.py) + [`live/local.sh`](live/local.sh)) that removes Modal, vLLM, PyTorch, and CUDA dependencies so macOS users can run FlashCUA locally with **oMLX**, **LM Studio**, **Ollama**, **llama.cpp**, or any OpenAI-compatible VLM server. See the **[Local macOS Guide](live/LOCAL.md)** to get started. All credit for FlashCUA, RIL, the Rust QUIC transport, and the macOS client goes to the original authors below.
+
 <div align="center">
   <h1>FlashCUA</h1>
   <p><strong>Real-time computer use with open‑source VLMs</strong></p>

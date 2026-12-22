@@ -1,0 +1,7 @@
+# Lightweight dependencies for running FlashCUA locally on macOS (or Linux)
+# with an OpenAI-compatible VLM server (oMLX, LM Studio, Ollama, llama.cpp, etc.).
+# No PyTorch, vLLM, CUDA, or Modal required.
+av>=12.0.0
+httpx>=0.27.0
+numpy>=1.26.0
+Pillow>=10.0.0
