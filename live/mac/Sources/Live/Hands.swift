@@ -38,8 +38,8 @@ final class Hands {
     private func mouse(_ t: CGEventType, _ b: CGMouseButton = .left, _ n: Int64 = 1, _ f: CGEventFlags = []) { let e = CGEvent(mouseEventSource: src, mouseType: t, mouseCursorPosition: at, mouseButton: b); e?.setIntegerValueField(.mouseEventClickState, value: n); e?.flags = f; post(e) }
     private func click(_ p: CGPoint?, _ b: CGMouseButton, _ n: Int, _ f: CGEventFlags) {
         let (d, u): (CGEventType, CGEventType) = b == .left ? (.leftMouseDown, .leftMouseUp) : b == .right ? (.rightMouseDown, .rightMouseUp) : (.otherMouseDown, .otherMouseUp)
-        if let p { at = p; mouse(.mouseMoved, .left, 0, f); gap(1) }
-        for k in 1...n { mouse(d, b, Int64(k), f); gap(4); mouse(u, b, Int64(k), f); if k < n { gap(20) } }
+        if let p { at = p; mouse(.mouseMoved, .left, 0, f); gap(20) }
+        for k in 1...n { mouse(d, b, Int64(k), f); gap(25); mouse(u, b, Int64(k), f); if k < n { gap(30) } }
     }
     /// What is wrong with a step, in words for the model; nil if it can be carried out. A step with an error is not carried out at all.
     static func problem(_ s: Step) -> String? {

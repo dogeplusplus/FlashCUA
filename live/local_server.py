@@ -419,7 +419,7 @@ class LocalSession:
         self.need = 0
         self.need_at = 0.0
         self.after = bool(cfg.get("after_action", True))
-        self.settle = float(cfg.get("settle_ms", 0.0))
+        self.settle = float(cfg.get("settle_ms", 250.0))
 
         self.extra_kwargs_supported = True
         self.asr = None
@@ -1119,6 +1119,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--machine", default="a Mac", help="Machine description in system prompt (default: 'a Mac')")
     p.add_argument("--words", action="store_true", help="Ask the model for a short sentence before each RIL program")
     p.add_argument("--no-timing", action="store_true", help="Disable post-action elapsed-time stamps")
+    p.add_argument("--settle-ms", type=float, default=250.0, help="Wait this many ms after an action before capturing the next screenshot so UI/game transitions finish (default: 250)")
     p.add_argument("--no-prime", action="store_true", help="Disable speech-triggered vision KV-cache priming")
     p.add_argument("--debug", action="store_true", default=os.environ.get("FLASHCUA_DEBUG", "") in ("1", "true", "yes"), help="Log model thinking traces per turn (or toggle live with `touch ~/live/debug`)")
     p.add_argument("--max-log-mb", type=float, default=5.0, help="Max size in MB for redirected server log files before trimming older lines (default: 5.0; 0 to disable)")
@@ -1165,6 +1166,7 @@ def main() -> None:
         "machine": args.machine,
         "words": args.words,
         "timing": not args.no_timing,
+        "settle_ms": float(args.settle_ms),
         "prime": not args.no_prime,
         "debug": bool(args.debug),
         "max_log_mb": float(args.max_log_mb),
