@@ -127,8 +127,18 @@ class LocalASRWorker:
 
         self._q: queue.Queue[tuple[float, np.ndarray] | None] = queue.Queue()
         self._stop = threading.Event()
+        self._reset_flag = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
+
+    def reset(self) -> None:
+        """Discard any in-progress utterance buffer (e.g. when the user hits Stop/Esc)."""
+        self._reset_flag.set()
+        while True:
+            try:
+                self._q.get_nowait()
+            except queue.Empty:
+                break
 
     def push(self, raw_packet: bytes) -> None:
         _, t_ms, pcm = parse_audio_packet(raw_packet)
@@ -209,6 +219,17 @@ class LocalASRWorker:
                 continue
             if item is None:
                 break
+            if self._reset_flag.is_set():
+                self._reset_flag.clear()
+                talking = False
+                loud_ms = 0.0
+                silent_ms = 0.0
+                sent_prefix = ""
+                last_partial = ""
+                utt, utt_samples = [], 0
+                preroll.clear()
+                preroll_samples = 0
+                continue
 
             t_ms, pcm = item
             dur_ms = (len(pcm) / SAMPLE_RATE) * 1e3

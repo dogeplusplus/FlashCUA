@@ -34,6 +34,7 @@ import SwiftUI
         fading = w; DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: w)
     }
     private var fresh = true, early: [(Data, Double)] = []     // sound from before the connection is up
+    private var stoppedUntil = 0.0                             // ignore late in-flight action packets right after Stop/Esc
     private let eyes = Eyes(), ears = Ears(); private var hands: Hands!, session: Session?, key: StopKey?
     private var endpoint: [String: String] { (try? JSONSerialization.jsonObject(with: Data(contentsOf: FileManager.default.homeDirectoryForCurrentUser.appending(path: "live/endpoint.json")))) as? [String: String] ?? [:] }
 
@@ -181,6 +182,7 @@ import SwiftUI
         } }
         s.onAction = { [weak s] _, text, fin in Task { @MainActor in
             guard let s, self.session === s else { return }
+            if Clock.ms() < self.stoppedUntil { return }
             if text != "«noop!»" { self.action = text }
             if fin {
                 self.state = ["done!", "fail!", "answer!"].contains { text.contains($0) } ? .ready : .working
@@ -194,6 +196,7 @@ import SwiftUI
         } }
         s.onHeard = { [weak s] t in Task { @MainActor in
             guard let s, self.session === s else { return }
+            self.stoppedUntil = 0
             self.result = ""; self.words = t; self.fresh = true; self.state = .working
         } }
         s.onStuck = { [weak s] in Task { @MainActor in
@@ -225,7 +228,7 @@ import SwiftUI
             if self.session == nil, self.state == .lost, self.connectionEpoch == epoch { self.connect() }
         }
     }
-    func say(_ t: String, at: Double = Clock.ms()) { guard !t.isEmpty else { return }; result = ""; words = t; session?.say(t, at: at); if session != nil { state = .working } }
+    func say(_ t: String, at: Double = Clock.ms()) { guard !t.isEmpty else { return }; stoppedUntil = 0; result = ""; words = t; session?.say(t, at: at); if session != nil { state = .working } }
     /// Typed: said at once, or as soon as it is connected (started, without the microphone, if it was paused).
     func send() {
         let t = typed.trimmingCharacters(in: .whitespacesAndNewlines); typed = ""; guard !t.isEmpty else { return }; LiveApp.giveBackKeys()
@@ -249,6 +252,7 @@ import SwiftUI
         // connection failure schedules a retry and can enter .lost.
         guard state != .off else { return }
         pending = nil
+        stoppedUntil = Clock.ms() + 1200
         if let session { session.stop(); state = .ready }
         action = "stopped"
         Overlay.shared.reset()
@@ -443,6 +447,9 @@ struct Pill: View {
                             Image(systemName: m.listening ? "mic.fill" : "mic").font(.system(size: 15, weight: .regular)).foregroundStyle(m.listening ? Color.white : Color.white.opacity(0.6))
                         }.frame(width: 26, height: 26).contentShape(Circle())
                     }.buttonStyle(.plain).help(m.listening ? "Stop listening (⌥Space)" : "Talk (⌥Space)")
+                    Button { focused = false; LocalBridge.shared.popUpMenuFromPanel() } label: {
+                        Image(systemName: "slider.horizontal.3").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.65)).frame(width: 24, height: 26).contentShape(Circle())
+                    }.buttonStyle(.plain).help("Settings (Model, Voice, Thinking, Drawer)")
                     if working {
                         Button { m.stop() } label: { RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(.black).frame(width: 9, height: 9).frame(width: 26, height: 26).background(Circle().fill(.white)) }
                             .buttonStyle(.plain).help("Stop (Esc)").transition(.scale(scale: 0.6).combined(with: .opacity))

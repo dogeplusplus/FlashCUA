@@ -223,6 +223,19 @@ import Foundation
         rebuildMenu(menu)
     }
 
+    /// Pops up the full FlashCUA settings menu directly from the floating pill
+    /// (works even when macOS's menu bar is hidden in fullscreen apps or crowded by Screen Sharing).
+    func popUpMenuFromPanel() {
+        let menu = NSMenu()
+        refreshModels()
+        rebuildMenu(menu)
+        if let p = LiveApp.panel, let view = p.contentView {
+            menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.maxX - 36, y: 8), in: view)
+        } else {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+    }
+
     private func rebuildMenu(_ menu: NSMenu) {
         menu.removeAllItems()
 
