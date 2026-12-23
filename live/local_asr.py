@@ -110,6 +110,7 @@ class LocalASRWorker:
         backend: ParakeetBackend | OpenAIASRBackend,
         on_words: Callable[[str], None],
         on_sentence: Callable[[str, float, float], None],
+        on_speech_start: Callable[[], None] | None = None,
         silence_ms: float = 550.0,
         incomplete_silence_ms: float = 1200.0,
         partial_interval_ms: float = 320.0,
@@ -118,6 +119,7 @@ class LocalASRWorker:
         self.backend = backend
         self.on_words = on_words
         self.on_sentence = on_sentence
+        self.on_speech_start = on_speech_start
         self.silence_ms = silence_ms
         self.incomplete_silence_ms = max(silence_ms, incomplete_silence_ms)
         self.partial_interval_ms = partial_interval_ms
@@ -240,6 +242,11 @@ class LocalASRWorker:
                         utt_samples = preroll_samples
                         preroll.clear()
                         preroll_samples = 0
+                        if self.on_speech_start is not None:
+                            try:
+                                self.on_speech_start()
+                            except Exception:
+                                pass
                 else:
                     loud_ms = max(0.0, loud_ms - dur_ms * 0.5)
             else:

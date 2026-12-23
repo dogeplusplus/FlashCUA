@@ -362,6 +362,7 @@ class Frame:
     rgb: np.ndarray
     at: float
     pointer: tuple[int, int] | None = None
+    full_b64: str | None = None
 
 
 @dataclasses.dataclass
@@ -395,10 +396,13 @@ class LocalSession:
         self.n = 0
         self.name = f"local{time.time_ns():x}"
         self.pix: np.ndarray | None = None
+        self.last_b64: str | None = None
         self.film: wire.Film | None = None
         self.lost = False
         self.have = wire.NONE
         self.resyncs = 0
+        self.primed_b64: str | None = None
+        self.prime_task: asyncio.Task | None = None
 
         self.turns: list[Turn] = []
         self.cut = 0
@@ -424,7 +428,8 @@ class LocalSession:
                 asr_backend,
                 on_words=lambda delta: self.link.send(wire.LOG, wire.ctrl(words=delta)),
                 on_sentence=self._heard,
-                silence_ms=float(cfg.get("asr_silence_ms", 450.0)),
+                on_speech_start=lambda: self.loop.call_soon_threadsafe(self._on_speech_start),
+                silence_ms=float(cfg.get("asr_silence_ms", 550.0)),
             )
         self._build_system_prompt()
         threading.Thread(target=self._receive, daemon=True).start()
@@ -534,9 +539,11 @@ class LocalSession:
 
         self.lost, self.have = False, n
         self.pix = rgb
+        if body:
+            self.last_b64 = None
         if len(body) > 20000:
             self.link.send(wire.LOG, wire.ctrl(seen=[n, t, now()]))
-        f = Frame(n, t_cap, w, h, acted, rgb, t, None if px == wire.OFF else (px, py))
+        f = Frame(n, t_cap, w, h, acted, rgb, t, None if px == wire.OFF else (px, py), full_b64=self.last_b64)
         self.loop.call_soon_threadsafe(self._frame, f)
 
     def _frame(self, f: Frame) -> None:
@@ -620,7 +627,42 @@ class LocalSession:
         )
         return f"Taken {age:.2f} s after your last action.{held}{err_text}" + (f" {at}" if at else "")
 
-    def _build_messages(self, f: Frame | None, say: str, stamp: str) -> list[dict[str, Any]]:
+    def _frame_jpeg(self, f: Frame) -> str:
+        if f.full_b64 is None:
+            f.full_b64 = encode_jpeg_b64(f.rgb, quality=int(self.cfg["jpeg_quality"]))
+            self.last_b64 = f.full_b64
+        return f.full_b64
+
+    def _on_speech_start(self) -> None:
+        if not self.cfg.get("prime", True) or not self.resting or self.latest is None:
+            return
+        if self.prime_task is not None and not self.prime_task.done():
+            return
+        f = self.latest
+        b64 = self._frame_jpeg(f)
+        if b64 == self.primed_b64:
+            return
+        self.prime_task = asyncio.create_task(self._prime(f, b64))
+
+    async def _prime(self, f: Frame, b64: str) -> None:
+        """Pre-encode and KV-cache the current screenshot while the user is still speaking."""
+        t0 = now()
+        msgs = self._build_messages(f, "", "", override_b64=b64)
+        url = f"{self.cfg['base_url'].rstrip('/')}/chat/completions"
+        headers = {"Authorization": f"Bearer {self.cfg['api_key']}"} if self.cfg.get("api_key") else {}
+        body = self._request_body(msgs, use_extra=self.extra_kwargs_supported)
+        body["max_tokens"] = 1
+        try:
+            async with self.client.stream("POST", url, json=body, headers=headers) as resp:
+                if resp.status_code < 400:
+                    async for _ in resp.aiter_lines():
+                        pass
+                    self.primed_b64 = b64
+                    print(f"[prime] cached frame {f.n} in {now() - t0:.0f}ms while listening", flush=True)
+        except Exception as e:
+            print(f"[prime] skipped ({e})", flush=True)
+
+    def _build_messages(self, f: Frame | None, say: str, stamp: str, override_b64: str | None = None) -> list[dict[str, Any]]:
         msgs: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt}]
         max_images = int(self.cfg["max_images"])
         # Collapse screenshots in batches rather than sliding by 1 each turn so
@@ -651,7 +693,7 @@ class LocalSession:
         # Current turn
         cur_parts: list[dict[str, Any]] = []
         if f is not None:
-            full_b64 = encode_jpeg_b64(f.rgb, quality=int(self.cfg["jpeg_quality"]))
+            full_b64 = override_b64 or self._frame_jpeg(f)
             cur_parts.append({"type": "image_url", "image_url": {"url": full_b64}})
         cur_text = "\n".join(x for x in (stamp, say) if x)
         if cur_text:
@@ -737,6 +779,12 @@ class LocalSession:
                 await asyncio.sleep(0.5)
 
     async def turn(self, f: Frame | None) -> None:
+        # If a speech-triggered prime is finishing up, let it complete so the KV cache is populated.
+        if self.prime_task is not None and not self.prime_task.done():
+            try:
+                await asyncio.wait_for(self.prime_task, timeout=4.0)
+            except Exception:
+                pass
         say = " ".join(self.said)
         self.said.clear()
         self.stopped = False
@@ -1034,6 +1082,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--machine", default="a Mac", help="Machine description in system prompt (default: 'a Mac')")
     p.add_argument("--words", action="store_true", help="Ask the model for a short sentence before each RIL program")
     p.add_argument("--no-timing", action="store_true", help="Disable post-action elapsed-time stamps")
+    p.add_argument("--no-prime", action="store_true", help="Disable speech-triggered vision KV-cache priming")
     p.add_argument("--endpoint", default="~/live/endpoint.json", help="Path to write Live.app endpoint.json (empty string to skip)")
     p.add_argument("--log-dir", default="", help="Optional directory to save session JSON logs")
     p.add_argument("--asr", choices=["none", "parakeet", "openai"], default=os.environ.get("FLASHCUA_ASR", "none"), help="Local server-side ASR backend (default: none; use 'parakeet' for parakeet-mlx or 'openai' for /v1/audio/transcriptions)")
@@ -1077,6 +1126,7 @@ def main() -> None:
         "machine": args.machine,
         "words": args.words,
         "timing": not args.no_timing,
+        "prime": not args.no_prime,
         "endpoint": args.endpoint,
         "log_dir": args.log_dir,
         "asr": args.asr,
