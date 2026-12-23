@@ -201,11 +201,18 @@ import SwiftUI
             self.state = .ready
             self.action = "no effect, stopped: " + self.action
         } }
-        s.onTurn = { [weak s] t in
-            let t = (t["first"] as? Double ?? 0) - max(t["got"] as? Double ?? 0, t["p"] as? Double ?? 0)
+        s.onThink = { [weak s] delta, resetTurn in Task { @MainActor in
+            guard let s, self.session === s else { return }
+            if let turn = resetTurn { DebugTraceStore.shared.resetTurn(turn) }
+            else if !delta.isEmpty { DebugTraceStore.shared.appendThought(delta) }
+        } }
+        s.onTurn = { [weak s] rec in
+            let dt = (rec["first"] as? Double ?? 0) - max(rec["got"] as? Double ?? 0, rec["p"] as? Double ?? 0)
+            let snap = rec.mapValues { $0 }
             Task { @MainActor in
-                guard let s, self.session === s, t > 0 else { return }
-                self.ms = String(format: "%.0f ms away, answers in %.0f", s.rtt, t)
+                guard let s, self.session === s else { return }
+                DebugTraceStore.shared.finishTurn(snap)
+                if dt > 0 { self.ms = String(format: "%.0f ms away, answers in %.0f", s.rtt, dt) }
             }
         }
         s.start()
