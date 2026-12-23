@@ -602,11 +602,16 @@ class LocalSession:
 
     # ---- Turn loop ----
     def fresh(self, f: Frame | None) -> bool:
-        return (
-            f is not None
-            and f.n > self.used
-            and (not self.after or f.acted >= self.need or now() - self.need_at > 1500)
-        )
+        if f is None or f.n <= self.used:
+            return False
+        t = now()
+        if self.after and f.acted < self.need and t - self.need_at <= 1500:
+            return False
+        # Require a frame captured *after* the settle window so mid-animation
+        # frames aren't reused; fall back after 350ms if the screen is static.
+        if self.hold > 0 and f.at < self.hold and t < self.hold + 350:
+            return False
+        return True
 
     def stamp(self, f: Frame | None) -> str:
         if f is None:
@@ -910,23 +915,6 @@ class LocalSession:
         if not idle and not draw:
             self.need, self.need_at = self.n, t_end
 
-        small_b64 = await small_fut if small_fut is not None else None
-        full_b64 = self._frame_jpeg(f) if f is not None else None
-        if not idle or say or self.cfg.get("keep_waits", True):
-            self.turns.append(Turn(full_b64, small_b64, say, stamp, act[3]))
-            max_turns = int(self.cfg["max_turns"])
-            if len(self.turns) > max_turns:
-                # Batch-trim oldest turns down to max_turns // 2 so we don't shift
-                # turns[0] on every single turn and thrash the KV prefix cache.
-                target_len = max(8, max_turns // 2)
-                while len(self.turns) > target_len:
-                    drop = next((i for i, tr in enumerate(self.turns[:-4]) if not tr.say), 0)
-                    del self.turns[drop]
-                    if drop < self.cut:
-                        self.cut = max(0, self.cut - 1)
-                    if drop < self.full_from:
-                        self.full_from = max(0, self.full_from - 1)
-
         if re.search(r"(^|[>«])(done|fail|answer)!", "«" + body):
             self.resting = True
         self.hold = t_end + (0.0 if idle else self.settle)
@@ -972,7 +960,25 @@ class LocalSession:
             **({"summary": summary} if summary else {}),
         )
         self.log.append(rec)
+        # Emit turn log immediately after action dispatch so the Thinking Drawer updates without delay.
         self.link.send(wire.LOG, wire.ctrl(turn=rec))
+
+        small_b64 = await small_fut if small_fut is not None else None
+        full_b64 = self._frame_jpeg(f) if f is not None else None
+        if not idle or say or self.cfg.get("keep_waits", True):
+            self.turns.append(Turn(full_b64, small_b64, say, stamp, act[3]))
+            max_turns = int(self.cfg["max_turns"])
+            if len(self.turns) > max_turns:
+                # Batch-trim oldest turns down to max_turns // 2 so we don't shift
+                # turns[0] on every single turn and thrash the KV prefix cache.
+                target_len = max(8, max_turns // 2)
+                while len(self.turns) > target_len:
+                    drop = next((i for i, tr in enumerate(self.turns[:-4]) if not tr.say), 0)
+                    del self.turns[drop]
+                    if drop < self.cut:
+                        self.cut = max(0, self.cut - 1)
+                    if drop < self.full_from:
+                        self.full_from = max(0, self.full_from - 1)
 
 
 def write_endpoint_file(path: Path, port: int, key: str, asr_enabled: bool = False) -> None:
@@ -1138,7 +1144,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--machine", default="a Mac", help="Machine description in system prompt (default: 'a Mac')")
     p.add_argument("--words", action="store_true", help="Ask the model for a short sentence before each RIL program")
     p.add_argument("--no-timing", action="store_true", help="Disable post-action elapsed-time stamps")
-    p.add_argument("--settle-ms", type=float, default=250.0, help="Wait this many ms after an action before capturing the next screenshot so UI/game transitions finish (default: 250)")
+    p.add_argument("--settle-ms", type=float, default=450.0, help="Wait this many ms after an action before capturing the next screenshot so UI/game transitions finish (default: 450)")
     p.add_argument("--prime", action="store_true", help="Enable speech-triggered vision KV-cache priming (opt-in; best on fast sub-1s models)")
     p.add_argument("--debug", action="store_true", default=os.environ.get("FLASHCUA_DEBUG", "") in ("1", "true", "yes"), help="Log model thinking traces per turn (or toggle live with `touch ~/live/debug`)")
     p.add_argument("--max-log-mb", type=float, default=5.0, help="Max size in MB for redirected server log files before trimming older lines (default: 5.0; 0 to disable)")
