@@ -283,42 +283,145 @@ final class StopKey {
     var works: Bool { tap != nil }
 }
 
+/// Native macOS multi-line text input that wraps at a fixed width and grows cleanly downward
+/// (avoiding SwiftUI TextField's single-line scroll-up quirk inside borderless NSPanels).
+struct GrowingTextView: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var height: CGFloat
+    @Binding var focused: Bool
+    var placeholder: String
+    var maxHeight: CGFloat = 180
+    var onSubmit: () -> Void
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: GrowingTextView
+        weak var textView: NSTextView?
+        init(_ parent: GrowingTextView) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = textView else { return }
+            if parent.text != tv.string { parent.text = tv.string }
+            recalcHeight(tv)
+        }
+        func textDidBeginEditing(_ notification: Notification) {
+            if !parent.focused { parent.focused = true }
+        }
+        func textDidEndEditing(_ notification: Notification) {
+            if parent.focused { parent.focused = false }
+        }
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if selector == #selector(NSResponder.insertNewline(_:)) {
+                if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                    textView.insertNewlineIgnoringFieldEditor(nil)
+                    return true
+                }
+                parent.onSubmit()
+                return true
+            }
+            return false
+        }
+        func recalcHeight(_ tv: NSTextView) {
+            guard let lm = tv.layoutManager, let tc = tv.textContainer else { return }
+            lm.ensureLayout(for: tc)
+            let used = lm.usedRect(for: tc).height + tv.textContainerInset.height * 2
+            let h = min(parent.maxHeight, max(20, ceil(used)))
+            if abs(parent.height - h) > 0.5 {
+                DispatchQueue.main.async { self.parent.height = h }
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = false
+        scroll.borderType = .noBorder
+        scroll.autohidesScrollers = true
+
+        let tv = NSTextView()
+        tv.delegate = context.coordinator
+        tv.drawsBackground = false
+        tv.isRichText = false
+        tv.importsGraphics = false
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.font = .systemFont(ofSize: 14)
+        tv.textColor = NSColor.white.withAlphaComponent(0.92)
+        tv.insertionPointColor = NSColor.white
+        tv.textContainerInset = NSSize(width: 0, height: 1)
+        tv.textContainer?.lineFragmentPadding = 0
+        tv.textContainer?.widthTracksTextView = true
+        tv.textContainer?.containerSize = NSSize(width: 360, height: CGFloat.greatestFiniteMagnitude)
+        tv.isHorizontallyResizable = false
+        tv.isVerticallyResizable = true
+        tv.autoresizingMask = [.width]
+
+        context.coordinator.textView = tv
+        scroll.documentView = tv
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let tv = scroll.documentView as? NSTextView else { return }
+        if tv.string != text {
+            tv.string = text
+            context.coordinator.recalcHeight(tv)
+        }
+        let targetWidth = max(40, scroll.contentSize.width)
+        if let tc = tv.textContainer, abs(tc.containerSize.width - targetWidth) > 1 {
+            tc.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+            tv.frame.size.width = targetWidth
+            context.coordinator.recalcHeight(tv)
+        }
+        scroll.hasVerticalScroller = height >= maxHeight - 1
+        if focused, tv.window?.firstResponder !== tv {
+            tv.window?.makeFirstResponder(tv)
+        } else if !focused, tv.window?.firstResponder === tv {
+            tv.window?.makeFirstResponder(nil)
+        }
+    }
+}
+
 /// The pill at the top of the screen, in glass, as small as it can be: what to do (typed, or said), the microphone, and stop while it works.
 /// It widens while you type. Under it, for a while, what was asked or what it answers. The × (on hover) pauses, and quits when paused.
 struct Pill: View {
     @ObservedObject var m: Model
     var preview = false                                       // (pictures of it: as if the pointer were on it, and the field in use)
-    @FocusState private var focused: Bool
+    @State private var focused = false
     @State private var hover = false
+    @State private var fieldHeight: CGFloat = 20
     private var editing: Bool { focused || (preview && !m.typed.isEmpty) }
     private var wide: Bool { editing || !m.typed.isEmpty }
-    private var pillWidth: CGFloat { !wide ? 250 : (m.typed.count > 60 ? 560 : 430) }
     private var working: Bool { m.state == .working }
-    private var fieldWidth: CGFloat { max(120, pillWidth - 16 - (working ? 7 : 10) - 10 - 26 - (working ? 36 : 0)) }
-    private var fieldHeight: CGFloat { Pill.height(m.typed, .systemFont(ofSize: 14), width: fieldWidth - 6, minHeight: 20, maxHeight: 160) }
     private let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
     /// How wide a text is on one line, at most `most` (then it wraps): every text here gets a width of its own, or its height comes out as if it were one line.
     static func width(_ s: String, _ f: NSFont, most: CGFloat) -> CGFloat { min(most, ceil((s as NSString).boundingRect(with: CGSize(width: 100_000, height: 100_000), options: [.usesLineFragmentOrigin], attributes: [.font: f]).width) + 2) }
-    /// Exact wrapped height for a multi-line text field inside a fixed-size NSPanel.
-    static func height(_ s: String, _ f: NSFont, width: CGFloat, minHeight: CGFloat, maxHeight: CGFloat) -> CGFloat {
-        guard !s.isEmpty else { return minHeight }
-        let sample = s.hasSuffix("\n") ? s + " " : s
-        let r = (sample as NSString).boundingRect(with: CGSize(width: max(40, width), height: 100_000), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: f])
-        return min(maxHeight, max(minHeight, ceil(r.height) + 4))
-    }
     var body: some View {
         GlassEffectContainer(spacing: 10) {
             VStack(spacing: 8) {
                 HStack(alignment: fieldHeight > 26 ? .bottom : .center, spacing: 10) {
-                    TextField("", text: $m.typed, prompt: Text("Control computer").foregroundStyle(.white.opacity(0.55)), axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 14))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1...8)
-                        .frame(width: fieldWidth, height: fieldHeight, alignment: .topLeading)
-                        .focused($focused)
-                        .focusEffectDisabled()
-                        .onSubmit { focused = false; m.send() }
+                    ZStack(alignment: .topLeading) {
+                        if m.typed.isEmpty {
+                            Text("Control computer")
+                                .font(.system(size: 14))
+                                .foregroundStyle(.white.opacity(0.55))
+                                .padding(.top, 1)
+                                .allowsHitTesting(false)
+                        }
+                        GrowingTextView(
+                            text: $m.typed,
+                            height: $fieldHeight,
+                            focused: $focused,
+                            placeholder: "Control computer",
+                            onSubmit: { focused = false; m.send() }
+                        )
+                        .frame(height: fieldHeight)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Button { focused = false; m.micButton(); LiveApp.giveBackKeys() } label: {
                         ZStack {
                             if m.listening { Circle().fill(.white.opacity(0.16)).frame(width: 26, height: 26).scaleEffect(0.75 + m.level * 0.6) }
@@ -330,7 +433,7 @@ struct Pill: View {
                             .buttonStyle(.plain).help("Stop (Esc)").transition(.scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
-                .padding(.leading, 16).padding(.trailing, working ? 7 : 10).padding(.vertical, 7).frame(width: pillWidth).frame(minHeight: 40)
+                .padding(.leading, 16).padding(.trailing, working ? 7 : 10).padding(.vertical, 7).frame(width: wide ? 430 : 250).frame(minHeight: 40)
                 .contentShape(shape).onTapGesture { LiveApp.panel?.makeKey(); focused = true }
                 .background(shape.fill(.black.opacity(0.42))).glassEffect(.regular.tint(.black.opacity(0.5)), in: shape)
                 .overlay(shape.strokeBorder(Color(red: 0.15, green: 0.45, blue: 0.86), lineWidth: 2).opacity(editing ? 1 : 0))
@@ -364,7 +467,7 @@ struct Pill: View {
         }
         .fixedSize().onGeometryChange(for: CGSize.self, of: { $0.size }) { s in if !preview { LiveApp.fit(s) } }
         .environment(\.colorScheme, .dark)
-        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: pillWidth).animation(.spring(response: 0.3, dampingFraction: 0.8), value: working).animation(.easeOut(duration: 0.2), value: m.chip?.0).animation(.easeOut(duration: 0.2), value: m.result)
+        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: wide).animation(.spring(response: 0.3, dampingFraction: 0.8), value: working).animation(.easeOut(duration: 0.2), value: m.chip?.0).animation(.easeOut(duration: 0.2), value: m.result)
         .contextMenu { Button("Quit Live") { NSApp.terminate(nil) } }
     }
 }

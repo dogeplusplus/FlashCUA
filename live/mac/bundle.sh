@@ -6,7 +6,7 @@ root="$(cd ../.. && pwd)"
 test -x .build/release/Live || { echo 'First run swift build -c release' >&2; exit 1; }
 identity="${LIVE_SIGN_IDENTITY:-}"
 if [[ -z "$identity" ]]; then
-    identity="$(security find-identity -v -p codesigning | awk '/Apple Development|Developer ID Application/ && !id {id=$2} END {print id}')"
+    identity="$(security find-identity -v -p codesigning | awk '/Apple Development|Developer ID Application|FlashCUA Local/ && !id {id=$2} END {print id}')"
 fi
 stage="$(mktemp -d .bundle.XXXXXXXX)"
 trap 'rm -rf "$stage"' EXIT
