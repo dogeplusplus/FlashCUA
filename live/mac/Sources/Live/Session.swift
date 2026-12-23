@@ -32,7 +32,7 @@ final class Session {
     private var pieces: UInt32 = 0
     func audio(_ pcm: Data, _ at: Double) { var n = pieces, t = at; pieces += 1; send(Kind.audio, Data(bytes: &n, count: 4) + Data(bytes: &t, count: 8) + pcm) }
     var loseNext = false                       // for a test: the next H.265 picture never leaves
-    var onStuck: (() -> Void)?, onWords: ((String) -> Void)?, onHeard: ((String) -> Void)?
+    var onStuck: (() -> Void)?, onWords: ((String) -> Void)?, onHeard: ((String) -> Void)?, onThink: ((String, Int?) -> Void)?
     private func note(_ r: [String: Any]) { lock.lock(); log.append(r); lock.unlock() }
 
     func start() {
@@ -63,6 +63,8 @@ final class Session {
                 else if let u = o["units"] as? [Double], u.count == 2 { hands.units = (u[0], u[1]) }
                 else if o["resync"] != nil { note(["resync": t]); eyes.forget() }
                 else if o["stuck"] != nil { note(["stuck": t]); onStuck?() }
+                else if let tr = o["think_reset"] as? Int { onThink?("", tr) }
+                else if let th = o["think"] as? String { onThink?(th, nil) }
                 else if let turn = o["turn"] as? [String: Any] { note(["turn": turn]); onTurn?(turn) } else { note(o) }
             }
         }

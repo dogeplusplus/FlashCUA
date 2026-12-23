@@ -812,15 +812,21 @@ class LocalSession:
             act: list[Any] | None = None
 
             gen = self._stream_completion(messages)
+            self.link.send(wire.LOG, wire.ctrl(think_reset=self.n + 1))
+            last_thought_sent = 0
             try:
                 async for content, reasoning, finished in gen:
                     if reasoning:
                         thought += reasoning
+                        self.link.send(wire.LOG, wire.ctrl(think=reasoning))
                     if content:
                         raw_content += content
                     visible, inline_thought = strip_inline_think(raw_content, finished)
-                    if inline_thought:
+                    if inline_thought and len(inline_thought) > last_thought_sent:
+                        delta_th = inline_thought[last_thought_sent:]
+                        last_thought_sent = len(inline_thought)
                         thought = inline_thought
+                        self.link.send(wire.LOG, wire.ctrl(think=delta_th))
                     if not t_first and (visible or finished):
                         if self.said:
                             say = " ".join([say, *self.said]).strip()

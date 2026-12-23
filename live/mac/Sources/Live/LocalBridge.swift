@@ -247,6 +247,14 @@ import Foundation
         togglePill.target = self
         menu.addItem(togglePill)
 
+        let toggleDebug = NSMenuItem(
+            title: DebugDrawer.shared.isVisible ? "Hide Thinking Drawer" : "Show Thinking Drawer",
+            action: #selector(toggleDebugDrawer),
+            keyEquivalent: "d"
+        )
+        toggleDebug.target = self
+        menu.addItem(toggleDebug)
+
         // Model submenu
         let modelMenu = NSMenu()
         let autoItem = NSMenuItem(title: "Auto-detect VLM", action: #selector(pickModel(_:)), keyEquivalent: "")
@@ -342,6 +350,10 @@ import Foundation
     @objc private func togglePanelVisibility() {
         guard let p = LiveApp.panel else { return }
         if p.isVisible { p.orderOut(nil) } else { p.orderFrontRegardless() }
+    }
+
+    @objc private func toggleDebugDrawer() {
+        DebugDrawer.shared.toggle()
     }
 
     @objc private func pickModel(_ sender: NSMenuItem) {
