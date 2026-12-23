@@ -1,4 +1,15 @@
-> **Local macOS / Apple Silicon fork:** This fork of [Pranjal2041/flashcua](https://github.com/Pranjal2041/flashcua) adds a 100% local backend ([`live/local_server.py`](live/local_server.py), [`live/local_asr.py`](live/local_asr.py), and built-in app launcher [`LocalBridge.swift`](live/mac/Sources/Live/LocalBridge.swift)) that removes Modal, vLLM, PyTorch, and CUDA dependencies so macOS users can run FlashCUA locally with **oMLX**, **LM Studio**, **Ollama**, **llama.cpp**, or any OpenAI-compatible VLM server — plus optional **Parakeet MLX** local voice recognition. See the **[Local macOS Guide](live/LOCAL.md)** to get started. All credit for FlashCUA, RIL, the Rust QUIC transport, and the macOS client goes to the original authors below.
+> **Local macOS / Apple Silicon fork:** This fork of [Pranjal2041/flashcua](https://github.com/Pranjal2041/flashcua) adds a **100% local macOS app & OpenAI-compatible VLM backend** with **zero Modal, vLLM, PyTorch, or CUDA dependencies** — tested on Apple Silicon with **oMLX** (`Qwen4-35B-A3B`, `Muse-Glimmer-1.5-30B`) and **Parakeet MLX** local voice recognition (~60 ms). See the **[Local macOS Guide](live/LOCAL.md)** to get started. All credit for FlashCUA, RIL, the Rust QUIC transport, and the macOS client goes to the original authors below.
+
+![FlashCUA Local macOS App, Menu Bar Controls, Multi-Line Floating Pill, and Local Pipeline](docs/local/flashcua-local-overview.png)
+
+### What's added in this local macOS fork
+
+- **Standalone `FlashCUA.app` ([LocalBridge.swift](live/mac/Sources/Live/LocalBridge.swift)):** Launches and stops the local backend automatically — copy it to `/Applications` and boot it like `oMLX.app`, with a menu bar icon to switch models, voice engines, thinking effort, and batch/creative modes.
+- **OpenAI-compatible VLM backend ([live/local_server.py](live/local_server.py)):** Works with **oMLX**, **LM Studio**, **Ollama**, and **llama.cpp**; auto-maps Qwen4 to `1280×720 → (1279,735)` and Glimmer/others to `0..999`; batch-collapses history screenshots to preserve KV prefix cache; includes prompt-injection guard and per-task wall-clock/step/TTFT metrics.
+- **Low-latency local voice ([live/local_asr.py](live/local_asr.py)):** Optional **Parakeet MLX** (`~60 ms` transcription) with smart punctuation/conjunction-aware endpointing, or generic `/v1/audio/transcriptions`, or Apple's built-in on-device speech recognizer.
+- **Enhanced desktop control & UI ([App.swift](live/mac/Sources/Live/App.swift), [Hands.swift](live/mac/Sources/Live/Hands.swift)):** Auto-expanding multi-line floating pill, `path!X1,Y1,X2,Y2,...` smooth polyline drags, optional `--batch` chained RIL actions (`>`), and automatic Accessibility permission detection.
+
+---
 
 <div align="center">
   <h1>FlashCUA</h1>
