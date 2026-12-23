@@ -94,11 +94,13 @@ live/local.sh --build --open
 | --- | --- | --- |
 | `--base-url` | `http://127.0.0.1:8000/v1` | OpenAI-compatible API base URL (`FLASHCUA_BASE_URL`) |
 | `--model` | auto-detect | Model ID (`FLASHCUA_MODEL`); auto-picks first VLM from `/models` |
-| `--thinking` | `off` | `off`, `low`, `medium`, `high`, or `auto` (`off` gives lowest latency) |
-| `--coords` | `auto` | `auto`/`1000` (`0..999` normalized grid), `qwen4` (`1280x720`→`1280x736`), or `WxH` |
-| `--max-images` | `8` | Max screenshots kept in context before collapsing older ones |
+| `--thinking` | `auto` | `auto` (`low` for Qwen4/Glimmer, `medium` with `--creative`, `off` otherwise), `off`, `low`, `medium`, or `high` |
+| `--coords` | `auto` | `auto` (`1280x720`→`1279,735` for Qwen4; `0..999` for Glimmer/others), `1000`, `qwen4`, or `WxH` |
+| `--batch` | *(off)* | Allow chaining multiple RIL events with `>` in one turn (`one=False`) |
+| `--creative` | *(off)* | Enables `--batch`, spatial planning in thoughts, and `medium` thinking (for drawing/canvas tasks) |
+| `--max-images` | `6` | Max screenshots kept in context before batch-collapsing older ones |
 | `--small` | `448x308` | Downscaled resolution for older screenshots in history |
-| `--jpeg-quality` | `85` | JPEG quality for screenshots sent to the local VLM |
+| `--jpeg-quality` | `90` | JPEG quality for screenshots sent to the local VLM |
 | `--port` | `9000` | Local QUIC/TCP rendezvous port (`LIVE_PORT`) |
 | `--asr` | `none` | Local server-side ASR: `none`, `parakeet` (`parakeet-mlx`), or `openai` (`/v1/audio/transcriptions`) |
 | `--asr-model` | auto | ASR model ID (`mlx-community/parakeet-tdt-0.6b-v2` for Parakeet, `whisper-1` for OpenAI) |

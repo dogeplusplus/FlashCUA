@@ -20,7 +20,7 @@ final class Hands {
     var keepPointer = false, lead = 0.0
     var pointer: CGPoint { at }
     private var userAt: CGPoint?, steps = 0
-    private static let pointing: Set<String> = ["click", "right", "middle", "double", "triple", "move", "mousedown", "drag", "scroll"], restoring: Set<String> = ["click", "right", "middle", "double", "triple", "drag", "scroll"]
+    private static let pointing: Set<String> = ["click", "right", "middle", "double", "triple", "move", "mousedown", "drag", "path", "scroll"], restoring: Set<String> = ["click", "right", "middle", "double", "triple", "drag", "path", "scroll"]
     init(area: @escaping () -> CGRect, pid: pid_t? = nil, dry: Bool = false) { self.area = area; self.pid = pid; self.dry = dry; at = CGEvent(source: nil)?.location ?? .zero; src?.localEventsSuppressionInterval = 0 }
 
     /// Drops everything that has not been carried out yet.
@@ -51,6 +51,7 @@ final class Hands {
         case "click", "right": return a.isEmpty ? nil : numbers(2...2, "X,Y")
         case "middle", "double", "triple", "move": return numbers(2...2, "X,Y")
         case "drag": return numbers(4...4, "X1,Y1,X2,Y2")
+        case "path": return a.count >= 4 && a.count % 2 == 0 ? numbers(4...64, "X1,Y1,X2,Y2,...") : "path takes an even number of at least 4 coordinates (X1,Y1,X2,Y2,...)"
         case "scroll": return a.count == 1 || a.count == 3 ? numbers(1...3, "N or N,X,Y") : "scroll takes N or N,X,Y"
         case "key": return a.isEmpty ? "key needs the name of a key" : a.first { modifiers[$0.lowercased()] == nil && codes[$0.lowercased()] == nil && character($0) == nil }.map { "there is no key \($0)" }
         case "keydown": return a.isEmpty ? "keydown needs the name of a key" : a.first { modifiers[$0.lowercased()] == nil && codes[$0.lowercased()] == nil && character($0) == nil }.map { "there is no key \($0)" }
@@ -84,6 +85,7 @@ final class Hands {
         switch n {
         case "click", "right", "middle", "double", "triple", "move", "mousedown", "mouseup", "point", "note": return [point(a, 0) ?? at]
         case "drag", "mark", "arrow": return [point(a, 0), point(a, 2)].compactMap { $0 }
+        case "path": return stride(from: 0, to: a.count - 1, by: 2).compactMap { point(a, $0) }
         case "scroll": return [a.count == 3 ? point(a, 1) ?? at : at]
         default: return []
         }
@@ -119,6 +121,12 @@ final class Hands {
             guard let p = point(a, 0), let to = point(a, 2) else { return }
             at = p; mouse(.mouseMoved, .left, 0, f); gap(2); mouse(.leftMouseDown, .left, 1, f); gap(10)
             for k in 1...10 { at = CGPoint(x: p.x + (to.x - p.x) * Double(k) / 10, y: p.y + (to.y - p.y) * Double(k) / 10); mouse(.leftMouseDragged, .left, 1, f); gap(4) }
+            gap(10); mouse(.leftMouseUp, .left, 1, f)
+        case "path":
+            let pts = stride(from: 0, to: a.count - 1, by: 2).compactMap { point(a, $0) }
+            guard pts.count >= 2 else { return }
+            at = pts[0]; mouse(.mouseMoved, .left, 0, f); gap(2); mouse(.leftMouseDown, .left, 1, f); gap(10)
+            for next in pts.dropFirst() { glide(next, f) }
             gap(10); mouse(.leftMouseUp, .left, 1, f)
         case "scroll":
             guard let n = a.first.flatMap(Double.init) else { return }

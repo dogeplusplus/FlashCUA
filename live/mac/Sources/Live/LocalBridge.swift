@@ -40,6 +40,21 @@ import Foundation
         set { UserDefaults.standard.set(newValue, forKey: "local_asr") }
     }
 
+    var selectedThinking: String {
+        get { UserDefaults.standard.string(forKey: "local_thinking") ?? "auto" }
+        set { UserDefaults.standard.set(newValue, forKey: "local_thinking") }
+    }
+
+    var batchActions: Bool {
+        get { UserDefaults.standard.bool(forKey: "local_batch") }
+        set { UserDefaults.standard.set(newValue, forKey: "local_batch") }
+    }
+
+    var creativeMode: Bool {
+        get { UserDefaults.standard.bool(forKey: "local_creative") }
+        set { UserDefaults.standard.set(newValue, forKey: "local_creative") }
+    }
+
     func bootstrap(model: Model) {
         self.appModel = model
         loadConfig()
@@ -117,9 +132,15 @@ import Foundation
         let script = URL(fileURLWithPath: cfg.repo).appending(path: "live/local_server.py").path
         guard FileManager.default.fileExists(atPath: script) else { return }
 
-        var args = [script, "--base-url", baseURL]
+        var args = [script, "--base-url", baseURL, "--thinking", selectedThinking]
         if !selectedModel.isEmpty {
             args += ["--model", selectedModel]
+        }
+        if batchActions {
+            args.append("--batch")
+        }
+        if creativeMode {
+            args.append("--creative")
         }
         let asrArg = (selectedASR == "parakeet" || selectedASR == "openai") ? selectedASR : "none"
         args += ["--asr", asrArg]
@@ -260,6 +281,29 @@ import Foundation
         asrRoot.submenu = asrMenu
         menu.addItem(asrRoot)
 
+        // Thinking submenu
+        let thinkMenu = NSMenu()
+        for (id, label) in [("auto", "Auto (Low for Qwen4/Glimmer)"), ("off", "Off (Fastest)"), ("low", "Low"), ("medium", "Medium (Complex Tasks)")] {
+            let ti = NSMenuItem(title: label, action: #selector(pickThinking(_:)), keyEquivalent: "")
+            ti.target = self
+            ti.representedObject = id
+            ti.state = (selectedThinking == id) ? .on : .off
+            thinkMenu.addItem(ti)
+        }
+        let thinkRoot = NSMenuItem(title: "Thinking: \(selectedThinking)", action: nil, keyEquivalent: "")
+        thinkRoot.submenu = thinkMenu
+        menu.addItem(thinkRoot)
+
+        let batchItem = NSMenuItem(title: "Batch Chained Actions (»)", action: #selector(toggleBatch), keyEquivalent: "")
+        batchItem.target = self
+        batchItem.state = (batchActions || creativeMode) ? .on : .off
+        menu.addItem(batchItem)
+
+        let creativeItem = NSMenuItem(title: "Creative / Spatial Mode (Drawing)", action: #selector(toggleCreative), keyEquivalent: "")
+        creativeItem.target = self
+        creativeItem.state = creativeMode ? .on : .off
+        menu.addItem(creativeItem)
+
         menu.addItem(.separator())
 
         let restartItem = NSMenuItem(title: "Restart Local Server", action: #selector(restartAction), keyEquivalent: "r")
@@ -308,6 +352,21 @@ import Foundation
     @objc private func pickASR(_ sender: NSMenuItem) {
         selectedASR = (sender.representedObject as? String) ?? "parakeet"
         syncVoiceDefault()
+        startServer()
+    }
+
+    @objc private func pickThinking(_ sender: NSMenuItem) {
+        selectedThinking = (sender.representedObject as? String) ?? "auto"
+        startServer()
+    }
+
+    @objc private func toggleBatch() {
+        batchActions.toggle()
+        startServer()
+    }
+
+    @objc private func toggleCreative() {
+        creativeMode.toggle()
         startServer()
     }
 
