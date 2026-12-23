@@ -1,5 +1,7 @@
 # Running FlashCUA Locally on macOS (Apple Silicon / oMLX / OpenAI-Compatible VLMs)
 
+![FlashCUA Local macOS App, Menu Bar Controls, Multi-Line Floating Pill, and Local Pipeline](../docs/local/flashcua-local-overview.png)
+
 Run FlashCUA **100% locally on a Mac** with **zero Modal, cloud GPU, vLLM, PyTorch, or CUDA dependencies**.
 
 This local backend connects the native macOS Swift overlay (`live/mac/Live.app`) over localhost QUIC (`live/net`) to a lightweight Python bridge (`live/local_server.py`) that streams turns to any local OpenAI-compatible Vision-Language Model server — including **[oMLX](https://github.com/jundot/omlx)**, **LM Studio**, **Ollama**, **llama.cpp**, or **mlx-vlm**.
@@ -47,7 +49,10 @@ The first time `Live.app` opens, macOS will prompt for:
 - **Screen Recording** (so FlashCUA can see your display)
 - **Accessibility** (so FlashCUA can click and type)
 
-Grant both in **System Settings → Privacy & Security**, then restart `Live.app`.
+Grant both in **System Settings → Privacy & Security** — the Accessibility warning clears automatically once granted. If macOS keeps showing a stale toggle after rebuilding an ad-hoc signed app, reset its TCC entry once:
+```bash
+tccutil reset Accessibility dev.openlive.mac
+```
 
 ### Using the floating panel
 

@@ -9,6 +9,8 @@
 /docs/*
 !/docs/aim-trainer.gif
 !/docs/development.md
+!/docs/local/
+!/docs/local/*.png
 !/CONTRIBUTING.md
 !/tools/
 /tools/*
