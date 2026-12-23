@@ -45,7 +45,17 @@ import SwiftUI
         if d.object(forKey: "overlay") as? Bool ?? true { hands.show = { n, p, t in MainActor.assumeIsolated { Overlay.shared.act(n, p, t) } } }
         ears.limit = UserDefaults.standard.object(forKey: "silence") as? Double ?? 200
         if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
-        if !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) { problem = "Allow Live under Privacy & Security: Accessibility, then start it again" }
+        if !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) {
+            problem = "Allow Live under Privacy & Security: Accessibility, then start it again"
+            Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] t in
+                if AXIsProcessTrusted() {
+                    t.invalidate()
+                    Task { @MainActor in
+                        if self?.problem.contains("Accessibility") == true { self?.problem = "" }
+                    }
+                }
+            }
+        }
         ears.onWords = { w in Task { @MainActor in if self.listening { self.words = w } } }
         ears.onSentence = { t, last, end in Task { @MainActor in if self.listening { self.say(t, at: end) } } }
         ears.local = UserDefaults.standard.string(forKey: "voice") == "mac"; ears.onPcm = { d, t in Task { @MainActor in guard self.listening else { return }; self.level = min(1, Model.loudness(d) / 5000); if let s = self.session { for (d, t) in self.early { s.audio(d, t) }; self.early = []; s.audio(d, t) } else { self.early.append((d, t)); if self.early.count > 500 { self.early.removeFirst() } } } }
@@ -282,6 +292,7 @@ struct Pill: View {
     @State private var hover = false
     private var editing: Bool { focused || (preview && !m.typed.isEmpty) }
     private var wide: Bool { editing || !m.typed.isEmpty }
+    private var pillWidth: CGFloat { !wide ? 250 : (m.typed.count > 60 ? 560 : 430) }
     private var working: Bool { m.state == .working }
     private let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
     /// How wide a text is on one line, at most `most` (then it wraps): every text here gets a width of its own, or its height comes out as if it were one line.
@@ -290,8 +301,16 @@ struct Pill: View {
         GlassEffectContainer(spacing: 10) {
             VStack(spacing: 8) {
                 HStack(alignment: m.typed.count > 44 ? .bottom : .center, spacing: 10) {
-                    TextField("", text: $m.typed, prompt: Text("Control computer").foregroundStyle(.white.opacity(0.55)), axis: .vertical).textFieldStyle(.plain).font(.system(size: 14)).foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1...8).focused($focused).focusEffectDisabled().onSubmit { focused = false; m.send() }
+                    TextField("", text: $m.typed, prompt: Text("Control computer").foregroundStyle(.white.opacity(0.55)), axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1...8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .focused($focused)
+                        .focusEffectDisabled()
+                        .onSubmit { focused = false; m.send() }
                     Button { focused = false; m.micButton(); LiveApp.giveBackKeys() } label: {
                         ZStack {
                             if m.listening { Circle().fill(.white.opacity(0.16)).frame(width: 26, height: 26).scaleEffect(0.75 + m.level * 0.6) }
@@ -303,7 +322,7 @@ struct Pill: View {
                             .buttonStyle(.plain).help("Stop (Esc)").transition(.scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
-                .padding(.leading, 16).padding(.trailing, working ? 7 : 10).padding(.vertical, 7).frame(width: wide ? 430 : 250).frame(minHeight: 40)
+                .padding(.leading, 16).padding(.trailing, working ? 7 : 10).padding(.vertical, 7).frame(width: pillWidth).frame(minHeight: 40)
                 .contentShape(shape).onTapGesture { LiveApp.panel?.makeKey(); focused = true }
                 .background(shape.fill(.black.opacity(0.42))).glassEffect(.regular.tint(.black.opacity(0.5)), in: shape)
                 .overlay(shape.strokeBorder(Color(red: 0.15, green: 0.45, blue: 0.86), lineWidth: 2).opacity(editing ? 1 : 0))
@@ -337,7 +356,7 @@ struct Pill: View {
         }
         .fixedSize().onGeometryChange(for: CGSize.self, of: { $0.size }) { s in if !preview { LiveApp.fit(s) } }
         .environment(\.colorScheme, .dark)
-        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: wide).animation(.spring(response: 0.3, dampingFraction: 0.8), value: working).animation(.easeOut(duration: 0.2), value: m.chip?.0).animation(.easeOut(duration: 0.2), value: m.result)
+        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: pillWidth).animation(.spring(response: 0.3, dampingFraction: 0.8), value: working).animation(.easeOut(duration: 0.2), value: m.chip?.0).animation(.easeOut(duration: 0.2), value: m.result)
         .contextMenu { Button("Quit Live") { NSApp.terminate(nil) } }
     }
 }
