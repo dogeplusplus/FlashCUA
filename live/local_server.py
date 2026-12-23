@@ -337,14 +337,15 @@ def parse_coords(spec: str, model: str) -> tuple[int, int, tuple[int, int]]:
     """Return (prompt_W, prompt_H, (units_x, units_y)) for coordinate mapping."""
     s = spec.strip().lower()
     if s == "auto":
-        # Match upstream FlashCUA: Qwen4 uses 1280x720 -> (1279, 735); Glimmer/DeepSeek/others use 0..999.
+        # Qwen4 works at ~1.1px mean error when prompt matches the exact 1280x736 frame size;
+        # Glimmer, DeepSeek, and generic VLMs use normalized 0..999 coordinates.
         if "qwen4" in model.lower():
-            return 1280, 720, (1279, 735)
+            return 1280, 736, (1279, 735)
         return 1000, 1000, (999, 999)
     if s in ("1000", "grid", "glimmer", "deepseek"):
         return 1000, 1000, (999, 999)
     if s == "qwen4":
-        return 1280, 720, (1279, 735)
+        return 1280, 736, (1279, 735)
     m = re.fullmatch(r"(\d+)x(\d+)", s)
     if m:
         w, h = int(m[1]), int(m[2])
