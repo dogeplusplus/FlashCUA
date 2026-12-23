@@ -294,20 +294,28 @@ struct Pill: View {
     private var wide: Bool { editing || !m.typed.isEmpty }
     private var pillWidth: CGFloat { !wide ? 250 : (m.typed.count > 60 ? 560 : 430) }
     private var working: Bool { m.state == .working }
+    private var fieldWidth: CGFloat { max(120, pillWidth - 16 - (working ? 7 : 10) - 10 - 26 - (working ? 36 : 0)) }
+    private var fieldHeight: CGFloat { Pill.height(m.typed, .systemFont(ofSize: 14), width: fieldWidth - 6, minHeight: 20, maxHeight: 160) }
     private let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
     /// How wide a text is on one line, at most `most` (then it wraps): every text here gets a width of its own, or its height comes out as if it were one line.
     static func width(_ s: String, _ f: NSFont, most: CGFloat) -> CGFloat { min(most, ceil((s as NSString).boundingRect(with: CGSize(width: 100_000, height: 100_000), options: [.usesLineFragmentOrigin], attributes: [.font: f]).width) + 2) }
+    /// Exact wrapped height for a multi-line text field inside a fixed-size NSPanel.
+    static func height(_ s: String, _ f: NSFont, width: CGFloat, minHeight: CGFloat, maxHeight: CGFloat) -> CGFloat {
+        guard !s.isEmpty else { return minHeight }
+        let sample = s.hasSuffix("\n") ? s + " " : s
+        let r = (sample as NSString).boundingRect(with: CGSize(width: max(40, width), height: 100_000), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: f])
+        return min(maxHeight, max(minHeight, ceil(r.height) + 4))
+    }
     var body: some View {
         GlassEffectContainer(spacing: 10) {
             VStack(spacing: 8) {
-                HStack(alignment: m.typed.count > 44 ? .bottom : .center, spacing: 10) {
+                HStack(alignment: fieldHeight > 26 ? .bottom : .center, spacing: 10) {
                     TextField("", text: $m.typed, prompt: Text("Control computer").foregroundStyle(.white.opacity(0.55)), axis: .vertical)
                         .textFieldStyle(.plain)
                         .font(.system(size: 14))
                         .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1...8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: fieldWidth, height: fieldHeight, alignment: .topLeading)
                         .focused($focused)
                         .focusEffectDisabled()
                         .onSubmit { focused = false; m.send() }
