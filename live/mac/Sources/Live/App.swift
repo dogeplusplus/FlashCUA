@@ -59,7 +59,7 @@ import SwiftUI
         ears.onWords = { w in Task { @MainActor in if self.listening { self.words = w } } }
         ears.onSentence = { t, last, end in Task { @MainActor in if self.listening { self.say(t, at: end) } } }
         ears.local = UserDefaults.standard.string(forKey: "voice") == "mac"; ears.onPcm = { d, t in Task { @MainActor in guard self.listening else { return }; self.level = min(1, Model.loudness(d) / 5000); if let s = self.session { for (d, t) in self.early { s.audio(d, t) }; self.early = []; s.audio(d, t) } else { self.early.append((d, t)); if self.early.count > 500 { self.early.removeFirst() } } } }
-        key = StopKey { [weak self] in self?.stop() }
+        key = StopKey({ [weak self] in self?.stop() }, onMic: { [weak self] in self?.micButton() })
         eyes.onBlind = { [weak self] in Task { @MainActor in self?.seeAgain() } }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.seeAgain(); if opt("shots") == nil, let p = LiveApp.panel, !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(p.frame) }) { LiveApp.home() } } }
         ears.onDead = { [weak self] d in Task { @MainActor in guard let self, self.running, self.listening else { return }; self.micSays(d ? (Model.lidClosed ? "The microphone is off: the Mac's lid is closed. Open it, or choose another microphone. Typing works." : "The microphone gives no sound at all. Typing works.") : nil) } }
@@ -277,13 +277,21 @@ import SwiftUI
 
 }
 
-/// Esc pressed by the user (not by us) stops everything at once, whatever is in front.
+/// Esc pressed by the user (not by us) stops everything at once; Option+Space toggles voice listening globally.
 final class StopKey {
-    private var tap: CFMachPort?; fileprivate let hit: () -> Void
-    init(_ hit: @escaping () -> Void) {
-        self.hit = hit
+    private var tap: CFMachPort?; fileprivate let hit: () -> Void; fileprivate let onMic: (() -> Void)?
+    init(_ hit: @escaping () -> Void, onMic: (() -> Void)? = nil) {
+        self.hit = hit; self.onMic = onMic
         tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: 1 << CGEventType.keyDown.rawValue, callback: { _, _, e, me in
-            if e.getIntegerValueField(.keyboardEventKeycode) == 53, e.getIntegerValueField(.eventSourceUserData) != Hands.mark { let m = Unmanaged<StopKey>.fromOpaque(me!).takeUnretainedValue(); DispatchQueue.main.async { m.hit() } }
+            if e.getIntegerValueField(.eventSourceUserData) != Hands.mark {
+                let code = e.getIntegerValueField(.keyboardEventKeycode)
+                let flags = e.flags
+                let m = Unmanaged<StopKey>.fromOpaque(me!).takeUnretainedValue()
+                if code == 53 { DispatchQueue.main.async { m.hit() } }
+                else if code == 49, flags.contains(.maskAlternate), !flags.contains(.maskCommand), !flags.contains(.maskControl), let onMic = m.onMic {
+                    DispatchQueue.main.async { onMic() }
+                }
+            }
             return Unmanaged.passUnretained(e) }, userInfo: Unmanaged.passUnretained(self).toOpaque())
         if let tap { CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes); CGEvent.tapEnable(tap: tap, enable: true) }
     }
@@ -434,7 +442,7 @@ struct Pill: View {
                             if m.listening { Circle().fill(.white.opacity(0.16)).frame(width: 26, height: 26).scaleEffect(0.75 + m.level * 0.6) }
                             Image(systemName: m.listening ? "mic.fill" : "mic").font(.system(size: 15, weight: .regular)).foregroundStyle(m.listening ? Color.white : Color.white.opacity(0.6))
                         }.frame(width: 26, height: 26).contentShape(Circle())
-                    }.buttonStyle(.plain).help(m.listening ? "Stop listening" : "Talk")
+                    }.buttonStyle(.plain).help(m.listening ? "Stop listening (⌥Space)" : "Talk (⌥Space)")
                     if working {
                         Button { m.stop() } label: { RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(.black).frame(width: 9, height: 9).frame(width: 26, height: 26).background(Circle().fill(.white)) }
                             .buttonStyle(.plain).help("Stop (Esc)").transition(.scale(scale: 0.6).combined(with: .opacity))

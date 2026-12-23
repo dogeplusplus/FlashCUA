@@ -247,6 +247,14 @@ import Foundation
         togglePill.target = self
         menu.addItem(togglePill)
 
+        let toggleMic = NSMenuItem(
+            title: (appModel?.listening == true) ? "Pause Voice Listening (⌥Space)" : "Resume Voice Listening (⌥Space)",
+            action: #selector(toggleVoiceListening),
+            keyEquivalent: ""
+        )
+        toggleMic.target = self
+        menu.addItem(toggleMic)
+
         let toggleDebug = NSMenuItem(
             title: DebugDrawer.shared.isVisible ? "Hide Thinking Drawer" : "Show Thinking Drawer",
             action: #selector(toggleDebugDrawer),
@@ -350,6 +358,10 @@ import Foundation
     @objc private func togglePanelVisibility() {
         guard let p = LiveApp.panel else { return }
         if p.isVisible { p.orderOut(nil) } else { p.orderFrontRegardless() }
+    }
+
+    @objc private func toggleVoiceListening() {
+        appModel?.micButton()
     }
 
     @objc private func toggleDebugDrawer() {
