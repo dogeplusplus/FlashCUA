@@ -913,6 +913,9 @@ class LocalSession:
             self.task_noops += 1
         if ttft > 0:
             self.task_ttfts.append(ttft)
+        debug_on = bool(self.cfg.get("debug")) or Path("~/live/debug").expanduser().exists()
+        if debug_on and thought.strip():
+            print(f"[think {self.n:3d}] {thought.strip()}", flush=True)
         print(f"[turn {self.n:3d}] ttft={ttft:5.0f}ms total={total:5.0f}ms act={act[3]!r}", flush=True)
 
         summary = None
@@ -1084,6 +1087,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--words", action="store_true", help="Ask the model for a short sentence before each RIL program")
     p.add_argument("--no-timing", action="store_true", help="Disable post-action elapsed-time stamps")
     p.add_argument("--no-prime", action="store_true", help="Disable speech-triggered vision KV-cache priming")
+    p.add_argument("--debug", action="store_true", default=os.environ.get("FLASHCUA_DEBUG", "") in ("1", "true", "yes"), help="Log model thinking traces per turn (or toggle live with `touch ~/live/debug`)")
     p.add_argument("--endpoint", default="~/live/endpoint.json", help="Path to write Live.app endpoint.json (empty string to skip)")
     p.add_argument("--log-dir", default="", help="Optional directory to save session JSON logs")
     p.add_argument("--asr", choices=["none", "parakeet", "openai"], default=os.environ.get("FLASHCUA_ASR", "none"), help="Local server-side ASR backend (default: none; use 'parakeet' for parakeet-mlx or 'openai' for /v1/audio/transcriptions)")
@@ -1128,6 +1132,7 @@ def main() -> None:
         "words": args.words,
         "timing": not args.no_timing,
         "prime": not args.no_prime,
+        "debug": bool(args.debug),
         "endpoint": args.endpoint,
         "log_dir": args.log_dir,
         "asr": args.asr,
