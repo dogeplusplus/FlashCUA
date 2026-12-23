@@ -368,6 +368,7 @@ class Frame:
 
 @dataclasses.dataclass
 class Turn:
+    frame_full_b64: str | None
     frame_small_b64: str | None
     say: str
     stamp: str
@@ -407,6 +408,7 @@ class LocalSession:
 
         self.turns: list[Turn] = []
         self.cut = 0
+        self.full_from = 0
         self.log: list[dict[str, Any]] = []
         self.task_start: float | None = None
         self.task_steps = 0
@@ -668,8 +670,11 @@ class LocalSession:
     def _build_messages(self, f: Frame | None, say: str, stamp: str, override_b64: str | None = None) -> list[dict[str, Any]]:
         msgs: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt}]
         max_images = int(self.cfg["max_images"])
-        # Collapse screenshots in batches rather than sliding by 1 each turn so
-        # the message prefix stays stable and hits the local backend's KV cache.
+        # Batch-shrink full->small and batch-collapse old images only when the window fills,
+        # so the prefix stays 100% byte-identical between consecutive turns for KV-cache hits.
+        full_count = sum(1 for tr in self.turns[self.full_from:] if tr.frame_full_b64 is not None)
+        if full_count >= max(2, max_images // 2):
+            self.full_from = len(self.turns)
         active_imgs = sum(1 for tr in self.turns[self.cut:] if tr.frame_small_b64 is not None) + (1 if f is not None else 0)
         if active_imgs > max_images:
             keep = max(1, max_images // 2)
@@ -684,7 +689,8 @@ class LocalSession:
         for i, turn in enumerate(self.turns):
             parts: list[dict[str, Any]] = []
             if turn.frame_small_b64 is not None and i >= self.cut:
-                parts.append({"type": "image_url", "image_url": {"url": turn.frame_small_b64}})
+                img_url = turn.frame_full_b64 if (i >= self.full_from and turn.frame_full_b64 is not None) else turn.frame_small_b64
+                parts.append({"type": "image_url", "image_url": {"url": img_url}})
             elif turn.frame_small_b64 is not None:
                 parts.append({"type": "text", "text": GONE})
             text = "\n".join(x for x in (turn.stamp, turn.say) if x)
@@ -905,16 +911,21 @@ class LocalSession:
             self.need, self.need_at = self.n, t_end
 
         small_b64 = await small_fut if small_fut is not None else None
+        full_b64 = self._frame_jpeg(f) if f is not None else None
         if not idle or say or self.cfg.get("keep_waits", True):
-            self.turns.append(Turn(small_b64, say, stamp, act[3]))
+            self.turns.append(Turn(full_b64, small_b64, say, stamp, act[3]))
             max_turns = int(self.cfg["max_turns"])
             if len(self.turns) > max_turns:
-                # Trim oldest turns without user instructions first
-                while len(self.turns) > max_turns:
+                # Batch-trim oldest turns down to max_turns // 2 so we don't shift
+                # turns[0] on every single turn and thrash the KV prefix cache.
+                target_len = max(8, max_turns // 2)
+                while len(self.turns) > target_len:
                     drop = next((i for i, tr in enumerate(self.turns[:-4]) if not tr.say), 0)
                     del self.turns[drop]
                     if drop < self.cut:
                         self.cut = max(0, self.cut - 1)
+                    if drop < self.full_from:
+                        self.full_from = max(0, self.full_from - 1)
 
         if re.search(r"(^|[>«])(done|fail|answer)!", "«" + body):
             self.resting = True

@@ -17,14 +17,17 @@ import SwiftUI
     @Published var entries: [Entry] = []
     @Published var liveTurn: Int = 0
     @Published var liveThought: String = ""
+    @Published var liveActive: Bool = false
     @Published var passThrough: Bool = false
 
     func resetTurn(_ turn: Int) {
         liveTurn = turn
         liveThought = ""
+        liveActive = true
     }
 
     func appendThought(_ delta: String) {
+        liveActive = true
         liveThought += delta
     }
 
@@ -41,11 +44,13 @@ import SwiftUI
         entries.append(Entry(id: n, thought: thought, action: act, timing: timing))
         if entries.count > 30 { entries.removeFirst(entries.count - 30) }
         liveThought = ""
+        liveActive = false
     }
 
     func clear() {
         entries.removeAll()
         liveThought = ""
+        liveActive = false
     }
 }
 
@@ -123,15 +128,17 @@ struct DebugDrawerView: View {
                             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
                             .id(e.id)
                         }
-                        if !store.liveThought.isEmpty {
+                        if store.liveActive || !store.liveThought.isEmpty {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Turn \(store.liveTurn) · thinking…")
+                                Text(store.liveThought.isEmpty ? "Turn \(store.liveTurn) · reading screen…" : "Turn \(store.liveTurn) · thinking…")
                                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(Color(red: 1.0, green: 0.62, blue: 0.35))
-                                Text(store.liveThought)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(.white.opacity(0.88))
-                                    .textSelection(.enabled)
+                                if !store.liveThought.isEmpty {
+                                    Text(store.liveThought)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.white.opacity(0.88))
+                                        .textSelection(.enabled)
+                                }
                             }
                             .padding(9)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -141,6 +148,9 @@ struct DebugDrawerView: View {
                         }
                     }
                     .padding(10)
+                }
+                .onChange(of: store.liveActive) { _, active in
+                    if active { proxy.scrollTo("live", anchor: .bottom) }
                 }
                 .onChange(of: store.liveThought) { _, _ in
                     proxy.scrollTo("live", anchor: .bottom)
