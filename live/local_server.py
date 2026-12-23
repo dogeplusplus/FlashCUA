@@ -580,6 +580,8 @@ class LocalSession:
             self.said.clear()
             self.stopped = True
             self.pressed = []
+            if self.asr is not None:
+                self.asr.reset()
             print("[ctrl] stopped by user", flush=True)
         if "after_action" in m:
             self.after = bool(m["after_action"])
@@ -849,6 +851,12 @@ class LocalSession:
 
             if not again:
                 break
+
+        if self.stopped:
+            self.resting = True
+            self.said.clear()
+            print(f"[turn {self.n:3d}] cancelled by stop", flush=True)
+            return
 
         if act is None:
             # Model returned nothing (e.g. hit max_tokens while thinking)
