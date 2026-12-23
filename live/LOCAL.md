@@ -41,7 +41,9 @@ live/local.sh --build --open
 
 Once built, **`live/mac/Live.app` is self-contained** — you can double-click it directly (or copy it to `/Applications` and launch it from Spotlight just like `oMLX.app`) with **no terminal or shell script needed**:
 - `Live.app` automatically starts and stops the local backend in the background and shows a **FlashCUA icon in the macOS menu bar**.
-- Click the menu bar icon to switch between discovered models from `/v1/models`, toggle **Parakeet MLX** vs **macOS Built-in** voice, view the server log (`~/Library/Logs/FlashCUA-local.log`), or quit cleanly.
+- Click the menu bar icon to switch between discovered models from `/v1/models`, toggle **Parakeet MLX** vs **macOS Built-in** voice, open the **Thinking Drawer (`⌘D`)**, switch **Thinking / Batch / Creative** modes, view the server log (`~/Library/Logs/FlashCUA-local.log`), or quit cleanly.
+
+![FlashCUA Live Thinking Drawer Side Panel](../docs/local/flashcua-thinking-drawer.png)
 
 ### macOS Permissions
 
@@ -49,7 +51,7 @@ The first time `Live.app` opens, macOS will prompt for:
 - **Screen Recording** (so FlashCUA can see your display)
 - **Accessibility** (so FlashCUA can click and type)
 
-Grant both in **System Settings → Privacy & Security** — the Accessibility warning clears automatically once granted. If macOS keeps showing a stale toggle after rebuilding an ad-hoc signed app, reset its TCC entry once:
+Grant both in **System Settings → Privacy & Security** — the Accessibility warning clears automatically once granted. To avoid macOS resetting permissions after future rebuilds, create a free local **Code Signing** certificate named **`FlashCUA Local`** in **Keychain Access → Certificate Assistant → Create a Certificate…** (`live/mac/bundle.sh` picks it up automatically). If you are using ad-hoc signing and see a stale toggle, reset TCC once:
 ```bash
 tccutil reset Accessibility dev.openlive.mac
 ```
@@ -100,7 +102,7 @@ live/local.sh --build --open
 | `--base-url` | `http://127.0.0.1:8000/v1` | OpenAI-compatible API base URL (`FLASHCUA_BASE_URL`) |
 | `--model` | auto-detect | Model ID (`FLASHCUA_MODEL`); auto-picks first VLM from `/models` |
 | `--thinking` | `auto` | `auto` (`low` for Qwen4/Glimmer, `medium` with `--creative`, `off` otherwise), `off`, `low`, `medium`, or `high` |
-| `--coords` | `auto` | `auto` (`1280x720`→`1279,735` for Qwen4; `0..999` for Glimmer/others), `1000`, `qwen4`, or `WxH` |
+| `--coords` | `auto` | `auto` (`1280x736`→`1279,735` for Qwen4; `0..999` for Glimmer/others), `1000`, `qwen4`, or `WxH` |
 | `--batch` | *(off)* | Allow chaining multiple RIL events with `>` in one turn (`one=False`) |
 | `--creative` | *(off)* | Enables `--batch`, spatial planning in thoughts, and `medium` thinking (for drawing/canvas tasks) |
 | `--max-images` | `6` | Max screenshots kept in context before batch-collapsing older ones |
@@ -109,7 +111,10 @@ live/local.sh --build --open
 | `--port` | `9000` | Local QUIC/TCP rendezvous port (`LIVE_PORT`) |
 | `--asr` | `none` | Local server-side ASR: `none`, `parakeet` (`parakeet-mlx`), or `openai` (`/v1/audio/transcriptions`) |
 | `--asr-model` | auto | ASR model ID (`mlx-community/parakeet-tdt-0.6b-v2` for Parakeet, `whisper-1` for OpenAI) |
-| `--asr-silence-ms` | `450` | End-of-sentence silence cutoff in ms |
+| `--asr-silence-ms` | `550` | End-of-sentence silence cutoff in ms (extends to `1200 ms` on incomplete clauses) |
+| `--no-prime` | *(off)* | Disable speech-triggered vision KV-cache priming |
+| `--debug` | *(off)* | Log model thinking traces to the server log (or toggle live with `touch ~/live/debug`) |
+| `--max-log-mb` | `5.0` | Max size in MB for redirected server log files before trimming oldest lines in place |
 | `--log-dir` | *(off)* | Directory to save session JSON logs |
 
 ---

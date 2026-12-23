@@ -4,10 +4,13 @@
 
 ### What's added in this local macOS fork
 
-- **Standalone `FlashCUA.app` ([LocalBridge.swift](live/mac/Sources/Live/LocalBridge.swift)):** Launches and stops the local backend automatically — copy it to `/Applications` and boot it like `oMLX.app`, with a menu bar icon to switch models, voice engines, thinking effort, and batch/creative modes.
-- **OpenAI-compatible VLM backend ([live/local_server.py](live/local_server.py)):** Works with **oMLX**, **LM Studio**, **Ollama**, and **llama.cpp**; auto-maps Qwen4 to `1280×720 → (1279,735)` and Glimmer/others to `0..999`; batch-collapses history screenshots to preserve KV prefix cache; includes prompt-injection guard and per-task wall-clock/step/TTFT metrics.
-- **Low-latency local voice ([live/local_asr.py](live/local_asr.py)):** Optional **Parakeet MLX** (`~60 ms` transcription) with smart punctuation/conjunction-aware endpointing, or generic `/v1/audio/transcriptions`, or Apple's built-in on-device speech recognizer.
-- **Enhanced desktop control & UI ([App.swift](live/mac/Sources/Live/App.swift), [Hands.swift](live/mac/Sources/Live/Hands.swift)):** Auto-expanding multi-line floating pill, `path!X1,Y1,X2,Y2,...` smooth polyline drags, optional `--batch` chained RIL actions (`>`), and automatic Accessibility permission detection.
+- **Standalone `FlashCUA.app` ([LocalBridge.swift](live/mac/Sources/Live/LocalBridge.swift), [bundle.sh](live/mac/bundle.sh)):** Launches and stops the local backend automatically — copy it to `/Applications` and boot it like `oMLX.app`, with FlashCUA's icon, local `FlashCUA Local` code-signing support (so Accessibility persists across rebuilds), and a menu bar icon to switch models, voice engines, thinking effort, batch/creative modes, and the Thinking Drawer.
+- **Live Thinking Drawer (`⌘D`, [DebugDrawer.swift](live/mac/Sources/Live/DebugDrawer.swift)):** Non-activating floating side panel that streams `reasoning_content` / `<think>` deltas word-by-word alongside per-turn TTFT and RIL actions — automatically excluded from `ScreenCaptureKit` so the VLM never sees it.
+- **OpenAI-compatible VLM backend ([live/local_server.py](live/local_server.py)):** Works with **oMLX**, **LM Studio**, **Ollama**, and **llama.cpp**; calibrated auto-coords (`1280×736 → (1279, 735)` for Qwen4 at ~1.1 px error, `0..999` for Glimmer/others at ~0.8 px error); speech-triggered vision KV-cache priming; batch-collapsed history; prompt-injection guard; per-task wall-clock/step/TTFT metrics; and auto-capped 5 MB server logs.
+- **Low-latency local voice ([live/local_asr.py](live/local_asr.py)):** Optional **Parakeet MLX** (`~60 ms` transcription, works with *any* VLM provider on Apple Silicon) with smart punctuation/conjunction-aware endpointing, or generic `/v1/audio/transcriptions`, or Apple's built-in on-device speech recognizer.
+- **Enhanced desktop control & UI ([App.swift](live/mac/Sources/Live/App.swift), [Hands.swift](live/mac/Sources/Live/Hands.swift)):** Native `NSTextView` multi-line floating pill (fixed `430 pt` width, smooth vertical growth), `path!X1,Y1,X2,Y2,...` smooth polyline drags, optional `--batch` chained RIL actions (`>`), and automatic Accessibility permission detection.
+
+![FlashCUA Live Thinking Drawer Side Panel](docs/local/flashcua-thinking-drawer.png)
 
 ---
 
