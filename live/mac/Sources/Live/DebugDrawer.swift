@@ -17,6 +17,7 @@ import SwiftUI
     @Published var entries: [Entry] = []
     @Published var liveTurn: Int = 0
     @Published var liveThought: String = ""
+    @Published var passThrough: Bool = false
 
     func resetTurn(_ turn: Int) {
         liveTurn = turn
@@ -59,6 +60,14 @@ struct DebugDrawerView: View {
                 Text("FlashCUA Thinking")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.92))
+                if store.passThrough {
+                    Text("click-through")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Color(red: 1.0, green: 0.65, blue: 0.4))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color(red: 1.0, green: 0.353, blue: 0.212).opacity(0.18)))
+                }
                 Spacer()
                 Button("Clear") { store.clear() }
                     .buttonStyle(.plain)
@@ -145,6 +154,8 @@ struct DebugDrawerView: View {
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.88)))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .opacity(store.passThrough ? 0.78 : 1.0)
+        .animation(.easeOut(duration: 0.15), value: store.passThrough)
         .environment(\.colorScheme, .dark)
     }
 }
@@ -154,6 +165,13 @@ struct DebugDrawerView: View {
     private var panel: NSPanel?
 
     var isVisible: Bool { panel?.isVisible == true }
+
+    /// Make the drawer click-through while the agent is acting so clicks underneath it
+    /// (e.g. buttons on the right edge of the screen) pass straight through to the target app.
+    func setPassThrough(_ on: Bool) {
+        DebugTraceStore.shared.passThrough = on
+        panel?.ignoresMouseEvents = on
+    }
 
     func toggle() {
         if isVisible { hide() } else { show() }

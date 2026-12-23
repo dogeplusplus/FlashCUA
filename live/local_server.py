@@ -1128,7 +1128,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--words", action="store_true", help="Ask the model for a short sentence before each RIL program")
     p.add_argument("--no-timing", action="store_true", help="Disable post-action elapsed-time stamps")
     p.add_argument("--settle-ms", type=float, default=250.0, help="Wait this many ms after an action before capturing the next screenshot so UI/game transitions finish (default: 250)")
-    p.add_argument("--no-prime", action="store_true", help="Disable speech-triggered vision KV-cache priming")
+    p.add_argument("--prime", action="store_true", help="Enable speech-triggered vision KV-cache priming (opt-in; best on fast sub-1s models)")
     p.add_argument("--debug", action="store_true", default=os.environ.get("FLASHCUA_DEBUG", "") in ("1", "true", "yes"), help="Log model thinking traces per turn (or toggle live with `touch ~/live/debug`)")
     p.add_argument("--max-log-mb", type=float, default=5.0, help="Max size in MB for redirected server log files before trimming older lines (default: 5.0; 0 to disable)")
     p.add_argument("--endpoint", default="~/live/endpoint.json", help="Path to write Live.app endpoint.json (empty string to skip)")
@@ -1175,7 +1175,7 @@ def main() -> None:
         "words": args.words,
         "timing": not args.no_timing,
         "settle_ms": float(args.settle_ms),
-        "prime": not args.no_prime,
+        "prime": bool(args.prime),
         "debug": bool(args.debug),
         "max_log_mb": float(args.max_log_mb),
         "endpoint": args.endpoint,
