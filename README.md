@@ -1,6 +1,6 @@
 > **Local macOS / Apple Silicon fork:** This fork of [Pranjal2041/flashcua](https://github.com/Pranjal2041/flashcua) adds a **100% local macOS app & OpenAI-compatible VLM backend** with **zero Modal, vLLM, PyTorch, or CUDA dependencies** — tested on Apple Silicon with **oMLX** (`Qwen4-35B-A3B`, `Muse-Glimmer-1.5-30B`) and **Parakeet MLX** local voice recognition (~60 ms). See the **[Local macOS Guide](live/LOCAL.md)** to get started. All credit for FlashCUA, RIL, the Rust QUIC transport, and the macOS client goes to the original authors below.
 
-![FlashCUA Local macOS App, Menu Bar Controls, Multi-Line Floating Pill, and Local Pipeline](docs/local/flashcua-local-overview.png)
+![FlashCUA Local macOS App, Menu Bar Controls, Multi-Line Floating Pill, and Local Pipeline](docs/local/flashcua-local-overview.png?v=2)
 
 ### What's added in this local macOS fork
 
