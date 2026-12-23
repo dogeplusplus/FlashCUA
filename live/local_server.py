@@ -907,10 +907,33 @@ def write_endpoint_file(path: Path, port: int, key: str, asr_enabled: bool = Fal
         pass
 
 
+def _stop_previous_server(pid_file: Path) -> None:
+    """Terminate a stale local_server.py instance recorded in pid_file so port 9000 is free."""
+    if not pid_file.exists():
+        return
+    try:
+        old_pid = int(pid_file.read_text().strip())
+        if old_pid != os.getpid():
+            os.kill(old_pid, 15)  # SIGTERM
+            for _ in range(20):
+                time.sleep(0.05)
+                try:
+                    os.kill(old_pid, 0)
+                except ProcessLookupError:
+                    break
+    except (ValueError, ProcessLookupError, PermissionError, OSError):
+        pass
+
+
 async def serve(cfg: dict[str, Any]) -> None:
     livenet_path = find_livenet()
     key = os.environ.get("LIVE_KEY") or cfg.get("key") or secrets.token_hex(16)
     os.environ["LIVE_KEY"] = key
+
+    pid_file = Path("~/live/local_server.pid").expanduser()
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+    _stop_previous_server(pid_file)
+    pid_file.write_text(f"{os.getpid()}\n")
 
     asr_backend = None
     if cfg.get("asr", "none") not in ("none", "off", "mac"):
@@ -919,13 +942,15 @@ async def serve(cfg: dict[str, Any]) -> None:
             cfg["asr"], cfg.get("asr_model", ""), cfg.get("asr_url", ""), cfg.get("api_key", "")
         )
 
+    net = wire.Net(livenet_path)
+    listener = net.listen(cfg["port"])
+    if not listener:
+        raise RuntimeError(f"Failed to bind local port {cfg['port']} (another process may already be using it)")
+
     if cfg.get("endpoint"):
         ep = Path(cfg["endpoint"]).expanduser()
         write_endpoint_file(ep, cfg["port"], key, asr_enabled=asr_backend is not None)
         print(f"[local] wrote endpoint config to {ep}", flush=True)
-
-    net = wire.Net(livenet_path)
-    listener = net.listen(cfg["port"])
     links: queue.Queue[wire.Link] = queue.Queue()
 
     def accept() -> None:
