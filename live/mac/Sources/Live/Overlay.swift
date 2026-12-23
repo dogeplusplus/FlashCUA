@@ -49,6 +49,13 @@ import SwiftUI
         case "click", "double", "triple", "right", "middle", "mousedown": if let q = p.first { go(q); ring(q, n: ["double": 2, "triple": 3][name] ?? 1) }
         case "move", "mouseup", "scroll": if let q = p.first { go(q) }
         case "drag": if p.count == 2 { go(p[0]); DispatchQueue.main.asyncAfter(deadline: .now() + glide) { self.go(p[1], slow: true) } }
+        case "path":
+            if let first = p.first {
+                go(first)
+                for (i, q) in p.dropFirst().enumerated() {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + glide * Double(i + 1)) { self.go(q, slow: true) }
+                }
+            }
         case "point": if let q = p.first { go(q); point(q) }
         case "note": if let q = p.first { go(q); note(q, text) }
         case "mark": if p.count == 2 { mark(p[0], p[1]) }
