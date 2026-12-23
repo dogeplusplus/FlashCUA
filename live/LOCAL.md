@@ -1,6 +1,6 @@
 # Running FlashCUA Locally on macOS (Apple Silicon / oMLX / OpenAI-Compatible VLMs)
 
-![FlashCUA Local macOS App, Menu Bar Controls, Multi-Line Floating Pill, and Local Pipeline](../docs/local/flashcua-local-overview.png)
+![FlashCUA Local macOS App, Menu Bar Controls, Multi-Line Floating Pill, and Local Pipeline](../docs/local/flashcua-local-overview.png?v=2)
 
 Run FlashCUA **100% locally on a Mac** with **zero Modal, cloud GPU, vLLM, PyTorch, or CUDA dependencies**.
 
