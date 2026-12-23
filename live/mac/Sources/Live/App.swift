@@ -6,7 +6,7 @@ import SwiftUI
 /// Where the server is comes from ~/live/endpoint.json: {"relay": "host:port", "key": "..."}; serve.sh writes it.
 @MainActor final class Model: ObservableObject {
     enum State: String { case connecting = "connecting", ready = "listening", working = "working", off = "paused", lost = "no server" }
-    @Published var state = State.off { didSet { Overlay.shared.working(state == .working) } }      // paused until you press play: nothing is sent, nothing is clicked
+    @Published var state = State.off { didSet { Overlay.shared.working(state == .working); DebugDrawer.shared.setPassThrough(state == .working) } }      // paused until you press play: nothing is sent, nothing is clicked
     var testWindow: pid_t?, testSound: String?
     @Published var words = "" { didSet { fade() } }        // what was asked, or what it answers: under the pill for a while
     @Published var action = ""
