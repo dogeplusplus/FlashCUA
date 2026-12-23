@@ -923,6 +923,7 @@ class LocalSession:
         if debug_on and thought.strip():
             print(f"[think {self.n:3d}] {thought.strip()}", flush=True)
         print(f"[turn {self.n:3d}] ttft={ttft:5.0f}ms total={total:5.0f}ms act={act[3]!r}", flush=True)
+        _trim_stdout_log(float(self.cfg.get("max_log_mb", 5.0)))
 
         summary = None
         if self.resting and self.task_start is not None:
@@ -961,6 +962,32 @@ def write_endpoint_file(path: Path, port: int, key: str, asr_enabled: bool = Fal
     path.write_text(json.dumps(data, indent=2) + "\n")
     try:
         os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _trim_stdout_log(max_mb: float) -> None:
+    """Keep redirected log files (e.g. ~/Library/Logs/FlashCUA-local.log) bounded in size."""
+    if max_mb <= 0:
+        return
+    try:
+        import stat
+        st = os.fstat(1)
+        if not stat.S_ISREG(st.st_mode):
+            return
+        max_bytes = int(max_mb * 1024 * 1024)
+        if st.st_size <= max_bytes:
+            return
+        keep_bytes = min(max_bytes // 4, 512 * 1024)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        tail = os.pread(1, keep_bytes, max(0, st.st_size - keep_bytes))
+        nl = tail.find(b"\n")
+        if nl != -1:
+            tail = tail[nl + 1:]
+        os.lseek(1, 0, os.SEEK_SET)
+        os.ftruncate(1, 0)
+        os.write(1, b"[local] --- trimmed older log output ---\n" + tail)
     except OSError:
         pass
 
@@ -1094,6 +1121,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--no-timing", action="store_true", help="Disable post-action elapsed-time stamps")
     p.add_argument("--no-prime", action="store_true", help="Disable speech-triggered vision KV-cache priming")
     p.add_argument("--debug", action="store_true", default=os.environ.get("FLASHCUA_DEBUG", "") in ("1", "true", "yes"), help="Log model thinking traces per turn (or toggle live with `touch ~/live/debug`)")
+    p.add_argument("--max-log-mb", type=float, default=5.0, help="Max size in MB for redirected server log files before trimming older lines (default: 5.0; 0 to disable)")
     p.add_argument("--endpoint", default="~/live/endpoint.json", help="Path to write Live.app endpoint.json (empty string to skip)")
     p.add_argument("--log-dir", default="", help="Optional directory to save session JSON logs")
     p.add_argument("--asr", choices=["none", "parakeet", "openai"], default=os.environ.get("FLASHCUA_ASR", "none"), help="Local server-side ASR backend (default: none; use 'parakeet' for parakeet-mlx or 'openai' for /v1/audio/transcriptions)")
@@ -1139,6 +1167,7 @@ def main() -> None:
         "timing": not args.no_timing,
         "prime": not args.no_prime,
         "debug": bool(args.debug),
+        "max_log_mb": float(args.max_log_mb),
         "endpoint": args.endpoint,
         "log_dir": args.log_dir,
         "asr": args.asr,
