@@ -30,6 +30,11 @@ import Foundation
         set { UserDefaults.standard.set(newValue, forKey: "local_base_url") }
     }
 
+    var apiKey: String {
+        get { UserDefaults.standard.string(forKey: "local_api_key") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "local_api_key") }
+    }
+
     var selectedModel: String {
         get { UserDefaults.standard.string(forKey: "local_model") ?? config?.default_model ?? "" }
         set { UserDefaults.standard.set(newValue, forKey: "local_model") }
@@ -71,12 +76,37 @@ import Foundation
             object: nil
         )
         refreshModels()
-        // Only auto-start the embedded server if the user didn't pass --relay
-        // and no external server is already listening on port 9000.
-        if opt("relay") == nil, config != nil, !isPortOpen(port: 9000) {
-            syncVoiceDefault()
-            startServer()
+        // Auto-clean any orphaned local_server.py from a previous crash/kill before starting fresh.
+        if opt("relay") == nil, config != nil {
+            cleanupOrphanServer()
+            if !isPortOpen(port: 9000) {
+                syncVoiceDefault()
+                startServer()
+            }
         }
+    }
+
+    /// Terminates any orphaned local_server.py recorded in ~/live/local_server.pid so
+    /// launching FlashCUA.app never silently reconnects to a stale background server.
+    private func cleanupOrphanServer() {
+        let pidURL = FileManager.default.homeDirectoryForCurrentUser.appending(path: "live/local_server.pid")
+        guard let raw = try? String(contentsOf: pidURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+              let pid = pid_t(raw), pid > 1, pid != ProcessInfo.processInfo.processIdentifier else { return }
+        if kill(pid, 0) == 0 {
+            kill(pid, SIGTERM)
+            let deadline = Date().addingTimeInterval(1.0)
+            while kill(pid, 0) == 0 && Date() < deadline { usleep(40_000) }
+            if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+        }
+        try? FileManager.default.removeItem(at: pidURL)
+    }
+
+    func applyProviderSettings(baseURL newURL: String, apiKey newKey: String, model newModel: String) {
+        if !newURL.isEmpty { baseURL = newURL }
+        apiKey = newKey
+        selectedModel = newModel
+        refreshModels()
+        startServer()
     }
 
     private func loadConfig() {
@@ -156,6 +186,9 @@ import Foundation
         var env = ProcessInfo.processInfo.environment
         env["LIVENET"] = cfg.livenet
         env["PYTHONUNBUFFERED"] = "1"
+        if !apiKey.isEmpty {
+            env["FLASHCUA_API_KEY"] = apiKey
+        }
         p.environment = env
 
         try? FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -356,6 +389,10 @@ import Foundation
 
         menu.addItem(.separator())
 
+        let settingsItem = NSMenuItem(title: "Provider & Settings…", action: #selector(openSettingsWindow), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
         let restartItem = NSMenuItem(title: "Restart Local Server", action: #selector(restartAction), keyEquivalent: "r")
         restartItem.target = self
         menu.addItem(restartItem)
@@ -373,8 +410,12 @@ import Foundation
 
     private func refreshModels() {
         guard let url = URL(string: "\(baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/models") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 4)
+        if !apiKey.isEmpty {
+            req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
         Task.detached {
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
+            guard let (data, _) = try? await URLSession.shared.data(for: req),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let list = obj["data"] as? [[String: Any]] else { return }
             let skip = ["assistant", "dflash", "draft", "embed", "rerank", "markitdown", "whisper"]
@@ -432,6 +473,10 @@ import Foundation
         let modeStr = (sender.representedObject as? String) ?? "background"
         controlMode = modeStr
         appModel?.setControlMode(Hands.ControlMode(rawValue: modeStr) ?? .background)
+    }
+
+    @objc private func openSettingsWindow() {
+        SettingsWindow.shared.show()
     }
 
     @objc private func restartAction() {
