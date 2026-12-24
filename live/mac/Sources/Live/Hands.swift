@@ -3,16 +3,27 @@ import Carbon.HIToolbox
 
 /// Carries out RIL steps, in order, on its own queue.
 final class Hands {
+    enum ControlMode: String { case background, drive }
     let area: () -> CGRect                    // what the picture shows, in global points
     var units = (999.0, 999.0)                // the largest X and Y; the server says which
     let pid: pid_t?                           // only to this process, without moving the real pointer (tests); nil: the whole machine
     let dry: Bool
+    /// background: dynamically route clicks/scrolls/keys to the app PID under (x, y) via AXUIElement / postToPid without moving the user's cursor;
+    ///             auto-escalate drags/paths to hardware pointer with cursor restore.
+    /// drive:      full hardware CGEvent control (best for games and drag-heavy canvases).
+    var controlMode: ControlMode = .background
     static let mark: Int64 = 0x4C495645       // on every event of ours, so that the stop key only reacts to the user's
     private let q = DispatchQueue(label: "hands", qos: .userInteractive), src = CGEventSource(stateID: .hidSystemState)
     private var at = CGPoint.zero, epoch = 0
     /// What keydown! and mousedown! hold down until keyup! and mouseup! (only touched on q). Dropping lets go of all of it.
     private var heldKeys: [(String, CGKeyCode)] = [], heldFlags: CGEventFlags = [], mouseHeld = false, repeating: DispatchSourceTimer?
     private let lock = NSLock()
+    /// Most recently targeted app PID in background mode, plus hardware-drive tracking for physical-mouse yield.
+    private var targetPid: pid_t?
+    private var hardwareUntil = 0.0
+    private var hardwarePos = CGPoint.zero
+    private var lastWarpAt = 0.0
+    private let selfPid = ProcessInfo.processInfo.processIdentifier
     /// The overlay: each step before it is carried out (on the main thread), with its places in global points and its text.
     var show: ((String, [CGPoint], String) -> Void)?
     /// keepPointer: after a click or a scroll the real pointer goes back to where the user left it; the agent's own is drawn by the overlay.
@@ -21,24 +32,102 @@ final class Hands {
     var pointer: CGPoint { at }
     private var userAt: CGPoint?, steps = 0
     private static let pointing: Set<String> = ["click", "right", "middle", "double", "triple", "move", "mousedown", "drag", "path", "scroll"], restoring: Set<String> = ["click", "right", "middle", "double", "triple", "drag", "path", "scroll"]
+    private static let axPressableRoles: Set<String> = ["AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXTab", "AXPopUpButton", "AXDisclosureTriangle"]
     init(area: @escaping () -> CGRect, pid: pid_t? = nil, dry: Bool = false) { self.area = area; self.pid = pid; self.dry = dry; at = CGEvent(source: nil)?.location ?? .zero; src?.localEventsSuppressionInterval = 0 }
 
+    /// Returns true if a physical mouse move by the user should immediately pause/yield the agent.
+    /// Only triggers when the agent is actively using the hardware pointer (Drive mode or hardware-escalated drag).
+    func shouldYieldOnUserMouseMove(at p: CGPoint) -> Bool {
+        lock.lock()
+        let until = hardwareUntil
+        let lastPos = hardwarePos
+        let warpAt = lastWarpAt
+        let mode = controlMode
+        lock.unlock()
+        let t = Clock.ms()
+        if t - warpAt < 180 { return false }
+        guard mode == .drive || t < until else { return false }
+        guard until > 0, t - until < 3000 else { return false }
+        return hypot(p.x - lastPos.x, p.y - lastPos.y) > 40
+    }
+
+    private func markHardware(_ p: CGPoint, durationMs: Double = 600) {
+        lock.lock()
+        hardwarePos = p
+        hardwareUntil = max(hardwareUntil, Clock.ms() + durationMs)
+        lock.unlock()
+    }
+
     /// Drops everything that has not been carried out yet.
-    func drop() { lock.lock(); epoch += 1; lock.unlock(); q.async { self.letGo() } }
+    func drop() { lock.lock(); epoch += 1; hardwareUntil = 0; lock.unlock(); q.async { self.letGo() } }
     func run(_ s: Step, done: @escaping (Double) -> Void) {
         lock.lock(); let e = epoch; lock.unlock()
         q.async { self.lock.lock(); let ok = e == self.epoch; self.lock.unlock(); if ok { if self.dry { self.preview(s) } else { self.perform(s) }; done(Clock.ms()) } }
     }
-    private func post(_ e: CGEvent?) { guard let e else { return }; e.setIntegerValueField(.eventSourceUserData, value: Hands.mark); if let pid { e.postToPid(pid) } else { e.post(tap: .cghidEventTap) } }
+    private func post(_ e: CGEvent?, to overridePid: pid_t? = nil) {
+        guard let e else { return }
+        e.setIntegerValueField(.eventSourceUserData, value: Hands.mark)
+        if let p = overridePid ?? pid { e.postToPid(p) } else { e.post(tap: .cghidEventTap) }
+    }
+
+    /// Dynamic multi-app lookup: finds the frontmost visible app PID under global screen point `p`, skipping our own overlay/pill.
+    private func pidAt(_ p: CGPoint) -> pid_t? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        let maxLayer = Int(CGWindowLevelForKey(.floatingWindow))
+        for w in list {
+            guard let owner = w[kCGWindowOwnerPID as String] as? pid_t, owner != selfPid else { continue }
+            if let alpha = w[kCGWindowAlpha as String] as? Double, alpha <= 0.01 { continue }
+            if let layer = w[kCGWindowLayer as String] as? Int, layer > maxLayer { continue }
+            if let b = w[kCGWindowBounds as String] as? [String: Any],
+               let rect = CGRect(dictionaryRepresentation: b as CFDictionary),
+               rect.width > 1, rect.height > 1, rect.contains(p) {
+                return owner
+            }
+        }
+        return nil
+    }
+
+    /// Attempts a zero-cursor-movement Accessibility press for native pressable controls at `p`.
+    private func axPress(_ p: CGPoint, pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        var elem: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(p.x), Float(p.y), &elem) == .success, let el = elem else { return false }
+        var roleVal: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleVal) == .success,
+              let role = roleVal as? String,
+              Hands.axPressableRoles.contains(role) else { return false }
+        return AXUIElementPerformAction(el, kAXPressAction as CFString) == .success
+    }
+
     private func gap(_ ms: Double) { usleep(UInt32(ms * 1000)) }
     private func point(_ a: [String], _ i: Int) -> CGPoint? {
         guard a.count >= i + 2, let x = Double(a[i]), let y = Double(a[i + 1]) else { return nil }; let r = area()
         return CGPoint(x: r.minX + min(max(x, 0), units.0) / units.0 * (r.width - 1), y: r.minY + min(max(y, 0), units.1) / units.1 * (r.height - 1))
     }
-    private func mouse(_ t: CGEventType, _ b: CGMouseButton = .left, _ n: Int64 = 1, _ f: CGEventFlags = []) { let e = CGEvent(mouseEventSource: src, mouseType: t, mouseCursorPosition: at, mouseButton: b); e?.setIntegerValueField(.mouseEventClickState, value: n); e?.flags = f; post(e) }
+    private func mouse(_ t: CGEventType, _ b: CGMouseButton = .left, _ n: Int64 = 1, _ f: CGEventFlags = [], to overridePid: pid_t? = nil) {
+        if overridePid == nil && pid == nil { markHardware(at) }
+        let e = CGEvent(mouseEventSource: src, mouseType: t, mouseCursorPosition: at, mouseButton: b)
+        e?.setIntegerValueField(.mouseEventClickState, value: n)
+        e?.flags = f
+        post(e, to: overridePid)
+    }
     private func click(_ p: CGPoint?, _ b: CGMouseButton, _ n: Int, _ f: CGEventFlags) {
         let (d, u): (CGEventType, CGEventType) = b == .left ? (.leftMouseDown, .leftMouseUp) : b == .right ? (.rightMouseDown, .rightMouseUp) : (.otherMouseDown, .otherMouseUp)
-        if let p { at = p; mouse(.mouseMoved, .left, 0, f); gap(20) }
+        if let p { at = p }
+        if controlMode == .background && pid == nil, let hitPid = pidAt(at) {
+            targetPid = hitPid
+            if b == .left && n == 1 && f.isEmpty && axPress(at, pid: hitPid) {
+                return
+            }
+            for k in 1...n {
+                mouse(d, b, Int64(k), f, to: hitPid)
+                gap(20)
+                mouse(u, b, Int64(k), f, to: hitPid)
+                if k < n { gap(25) }
+            }
+            return
+        }
+        if p != nil { mouse(.mouseMoved, .left, 0, f); gap(20) }
         for k in 1...n { mouse(d, b, Int64(k), f); gap(25); mouse(u, b, Int64(k), f); if k < n { gap(30) } }
     }
     /// What is wrong with a step, in words for the model; nil if it can be carried out. A step with an error is not carried out at all.
@@ -69,7 +158,8 @@ final class Hands {
         guard case .event(let name, let a, let held) = s else { if case .text(let t) = s { tell("type", [], t); type(t) }; return }
         let p = places(name, a); tell(name, p, label(name, a, held))
         if lead > 0, !p.isEmpty, Hands.pointing.contains(name) { gap(lead) }
-        let user = keepPointer && Hands.restoring.contains(name) ? userPointer() : nil
+        let needsRestore = controlMode == .drive ? Hands.restoring.contains(name) : (name == "drag" || name == "path")
+        let user = keepPointer && needsRestore ? userPointer() : nil
         let f = flags(held).union(heldFlags)
         if !held.isEmpty, name != "key" { hold(f) { act(name, a, f) } } else { act(name, a, f) }
         if let user { giveBack(user) }
@@ -101,6 +191,7 @@ final class Hands {
         let k = steps
         q.asyncAfter(deadline: .now() + .milliseconds(60)) { [self] in
             guard k == steps, !mouseHeld, let now = CGEvent(source: nil)?.location, hypot(now.x - at.x, now.y - at.y) <= 2 else { return }
+            lock.lock(); lastWarpAt = Clock.ms(); hardwarePos = u; lock.unlock()
             CGWarpMouseCursorPosition(u); CGAssociateMouseAndMouseCursorPosition(1)
         }
     }
@@ -111,7 +202,12 @@ final class Hands {
         case "middle": click(point(a, 0), .center, 1, f)
         case "double": click(point(a, 0), .left, 2, f)
         case "triple": click(point(a, 0), .left, 3, f)
-        case "move": if let p = point(a, 0) { if mouseHeld { glide(p, f) } else { at = p; mouse(.mouseMoved, .left, 0, f) } }
+        case "move":
+            if let p = point(a, 0) {
+                if mouseHeld { glide(p, f) }
+                else if controlMode == .background && pid == nil { at = p; if let hit = pidAt(p) { targetPid = hit } }
+                else { at = p; mouse(.mouseMoved, .left, 0, f) }
+            }
         case "mousedown": if let p = point(a, 0) { at = p; mouse(.mouseMoved, .left, 0, f); gap(1) }; mouse(.leftMouseDown, .left, 1, f); mouseHeld = true
         case "mouseup": if let p = point(a, 0) { glide(p, f) }; mouse(.leftMouseUp, .left, 1, f); mouseHeld = false
         case "keydown": keyDown(a)
@@ -130,18 +226,25 @@ final class Hands {
             gap(10); mouse(.leftMouseUp, .left, 1, f)
         case "scroll":
             guard let n = a.first.flatMap(Double.init) else { return }
-            if let p = point(a, 1) { at = p; mouse(.mouseMoved, .left, 0, f); gap(1) }
-            let e = CGEvent(scrollWheelEvent2Source: src, units: .line, wheelCount: 1, wheel1: Int32(min(max(n * 3, -300), 300)), wheel2: 0, wheel3: 0); e?.location = at; e?.flags = f; post(e)
+            if let p = point(a, 1) {
+                at = p
+                if controlMode == .drive || pid != nil { mouse(.mouseMoved, .left, 0, f); gap(1) }
+            }
+            let bgPid = (controlMode == .background && pid == nil) ? (pidAt(at) ?? targetPid) : nil
+            if let bgPid { targetPid = bgPid }
+            let e = CGEvent(scrollWheelEvent2Source: src, units: .line, wheelCount: 1, wheel1: Int32(min(max(n * 3, -300), 300)), wheel2: 0, wheel3: 0); e?.location = at; e?.flags = f; post(e, to: bgPid)
         case "key": press(a)
         default: break                        // noop, pause, answer: nothing for the hands
         }
     }
+    private func keyTargetPid() -> pid_t? { (controlMode == .background && pid == nil) ? targetPid : nil }
     private func type(_ t: String) {
+        let kpid = keyTargetPid()
         for line in t.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
             if line.offset > 0 { tap(CGKeyCode(kVK_Return), []) }
             var u = Array(line.element.utf16)[...]
             while !u.isEmpty { var n = min(20, u.count); if n < u.count, UTF16.isLeadSurrogate(u[u.startIndex + n - 1]) { n -= 1 }; let c = Array(u.prefix(n)); u = u.dropFirst(n)
-                for down in [true, false] { let e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: down); e?.flags = []; if down { e?.keyboardSetUnicodeString(stringLength: c.count, unicodeString: c) }; post(e) }; gap(1) }
+                for down in [true, false] { let e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: down); e?.flags = []; if down { e?.keyboardSetUnicodeString(stringLength: c.count, unicodeString: c) }; post(e, to: kpid) }; gap(1) }
         }
     }
     /// While the button is held: the pointer goes there in steps, as a drag.
@@ -149,19 +252,21 @@ final class Hands {
     private func keyCode(_ x: String) -> CGKeyCode? { Hands.codes[x.lowercased()] ?? Hands.character(x)?.0 }
     private func modifierDown(_ m: CGEventFlags, _ down: Bool) {
         guard let k = Hands.modifierKeys.first(where: { $0.0 == m })?.1 else { return }; if down { heldFlags.insert(m) } else { heldFlags.remove(m) }
-        let e = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: down); e?.type = .flagsChanged; e?.flags = heldFlags; post(e)
+        let e = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: down); e?.type = .flagsChanged; e?.flags = heldFlags; post(e, to: keyTargetPid())
     }
     private func keyDown(_ a: [String]) {
+        let kpid = keyTargetPid()
         for x in a {
             if let m = Hands.modifiers[x.lowercased()] { if !heldFlags.contains(m) { modifierDown(m, true) }; continue }
             guard let c = keyCode(x), !heldKeys.contains(where: { $0.1 == c }) else { continue }
-            let e = CGEvent(keyboardEventSource: src, virtualKey: c, keyDown: true); e?.flags = heldFlags; post(e); heldKeys.append((x.lowercased(), c))
+            let e = CGEvent(keyboardEventSource: src, virtualKey: c, keyDown: true); e?.flags = heldFlags; post(e, to: kpid); heldKeys.append((x.lowercased(), c))
         }
         autorepeat()
     }
     private func keyUp(_ a: [String]) {
+        let kpid = keyTargetPid()
         let all = a.isEmpty, codes = a.compactMap { Hands.modifiers[$0.lowercased()] == nil ? keyCode($0) : nil }, mods = a.compactMap { Hands.modifiers[$0.lowercased()] }
-        for (_, c) in heldKeys.reversed() where all || codes.contains(c) { let e = CGEvent(keyboardEventSource: src, virtualKey: c, keyDown: false); e?.flags = heldFlags; post(e) }
+        for (_, c) in heldKeys.reversed() where all || codes.contains(c) { let e = CGEvent(keyboardEventSource: src, virtualKey: c, keyDown: false); e?.flags = heldFlags; post(e, to: kpid) }
         heldKeys.removeAll { all || codes.contains($0.1) }
         for (m, _) in Hands.modifierKeys.reversed() where heldFlags.contains(m) && (all || mods.contains(m)) { modifierDown(m, false) }
         autorepeat()
@@ -170,19 +275,20 @@ final class Hands {
     private func autorepeat() {
         repeating?.cancel(); repeating = nil; guard let c = heldKeys.last?.1 else { return }
         let t = DispatchSource.makeTimerSource(queue: q); t.schedule(deadline: .now() + .milliseconds(300), repeating: .milliseconds(33))
-        t.setEventHandler { [weak self] in guard let self else { return }; let e = CGEvent(keyboardEventSource: self.src, virtualKey: c, keyDown: true); e?.flags = self.heldFlags; e?.setIntegerValueField(.keyboardEventAutorepeat, value: 1); self.post(e) }
+        t.setEventHandler { [weak self] in guard let self else { return }; let e = CGEvent(keyboardEventSource: self.src, virtualKey: c, keyDown: true); e?.flags = self.heldFlags; e?.setIntegerValueField(.keyboardEventAutorepeat, value: 1); self.post(e, to: self.keyTargetPid()) }
         t.resume(); repeating = t
     }
     /// Lets go of every key and button still held (on q).
     private func letGo() { keyUp([]); if mouseHeld { mouse(.leftMouseUp, .left, 1, heldFlags); mouseHeld = false } }
-    private func tap(_ k: CGKeyCode, _ f: CGEventFlags) { hold(f) { for down in [true, false] { let e = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: down); e?.flags = f; post(e); if down { gap(4) } } } }
+    private func tap(_ k: CGKeyCode, _ f: CGEventFlags) { let kpid = keyTargetPid(); hold(f) { for down in [true, false] { let e = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: down); e?.flags = f; post(e, to: kpid); if down { gap(4) } } } }
     private static let modifierKeys: [(CGEventFlags, CGKeyCode)] = [(.maskControl, 59), (.maskAlternate, 58), (.maskShift, 56), (.maskCommand, 55), (.maskSecondaryFn, 63)]
     /// Modifiers go down before and up after, as keys of their own. With flags on the other key alone macOS goes on believing that they are held, for everything the user does next.
     private func hold(_ f: CGEventFlags, _ body: () -> Void) {
+        let kpid = keyTargetPid()
         let m = Hands.modifierKeys.filter { f.contains($0.0) && !heldFlags.contains($0.0) }; var now = heldFlags
-        for (g, k) in m { now.insert(g); let e = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: true); e?.type = .flagsChanged; e?.flags = now; post(e) }
+        for (g, k) in m { now.insert(g); let e = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: true); e?.type = .flagsChanged; e?.flags = now; post(e, to: kpid) }
         if !m.isEmpty { gap(1) }; body()
-        for (g, k) in m.reversed() { now.remove(g); let e = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: false); e?.type = .flagsChanged; e?.flags = now; post(e) }
+        for (g, k) in m.reversed() { now.remove(g); let e = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: false); e?.type = .flagsChanged; e?.flags = now; post(e, to: kpid) }
     }
     private func flags(_ k: [String]) -> CGEventFlags { var f: CGEventFlags = []; for x in k { if let m = Hands.modifiers[x.lowercased()] { f.insert(m) } }; return f }
     private func press(_ k: [String]) {

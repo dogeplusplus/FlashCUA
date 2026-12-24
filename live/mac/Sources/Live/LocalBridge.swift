@@ -55,6 +55,11 @@ import Foundation
         set { UserDefaults.standard.set(newValue, forKey: "local_creative") }
     }
 
+    var controlMode: String {
+        get { UserDefaults.standard.string(forKey: "local_control_mode") ?? "background" }
+        set { UserDefaults.standard.set(newValue, forKey: "local_control_mode") }
+    }
+
     func bootstrap(model: Model) {
         self.appModel = model
         loadConfig()
@@ -333,6 +338,22 @@ import Foundation
         creativeItem.state = creativeMode ? .on : .off
         menu.addItem(creativeItem)
 
+        // Control Mode submenu (Background multi-app vs Drive hardware cursor)
+        let ctrlMenu = NSMenu()
+        for (id, label) in [
+            ("background", "Background (Own Cursor — Multi-App)"),
+            ("drive", "Drive (Hardware Cursor — Games & Drawing)")
+        ] {
+            let ci = NSMenuItem(title: label, action: #selector(pickControlMode(_:)), keyEquivalent: "")
+            ci.target = self
+            ci.representedObject = id
+            ci.state = (controlMode == id) ? .on : .off
+            ctrlMenu.addItem(ci)
+        }
+        let ctrlRoot = NSMenuItem(title: "Control: \(controlMode == "drive" ? "Drive" : "Background")", action: nil, keyEquivalent: "")
+        ctrlRoot.submenu = ctrlMenu
+        menu.addItem(ctrlRoot)
+
         menu.addItem(.separator())
 
         let restartItem = NSMenuItem(title: "Restart Local Server", action: #selector(restartAction), keyEquivalent: "r")
@@ -405,6 +426,12 @@ import Foundation
     @objc private func toggleCreative() {
         creativeMode.toggle()
         startServer()
+    }
+
+    @objc private func pickControlMode(_ sender: NSMenuItem) {
+        let modeStr = (sender.representedObject as? String) ?? "background"
+        controlMode = modeStr
+        appModel?.setControlMode(Hands.ControlMode(rawValue: modeStr) ?? .background)
     }
 
     @objc private func restartAction() {
