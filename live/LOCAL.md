@@ -39,9 +39,10 @@ Start your local VLM server (for oMLX, make sure it is listening on `http://127.
 live/local.sh --build --open
 ```
 
-Once built, **`live/mac/Live.app` is self-contained** — you can double-click it directly (or copy it to `/Applications` and launch it from Spotlight just like `oMLX.app`) with **no terminal or shell script needed**:
-- `Live.app` automatically starts and stops the local backend in the background and shows a **FlashCUA icon in the macOS menu bar**.
-- Click the menu bar icon to switch between discovered models from `/v1/models`, toggle **Parakeet MLX** vs **macOS Built-in** voice, open the **Thinking Drawer (`⌘D`)**, switch **Thinking / Batch / Creative** modes, view the server log (`~/Library/Logs/FlashCUA-local.log`), or quit cleanly.
+Once built, **`live/mac/Live.app` is self-contained** — you can double-click it directly (or copy it to `/Applications/FlashCUA.app` and launch it from Spotlight just like `oMLX.app`) with **no terminal or shell script needed**:
+- `FlashCUA.app` automatically cleans up any stale backend process, starts/stops `local_server.py` in the background, and shows a **FlashCUA icon in the macOS menu bar** (plus an in-pill settings button when active).
+- Open **Provider & Settings… (`⌘,`)** to switch between 1-click presets (**oMLX**, **LM Studio**, **Ollama**, **OpenRouter**, **OpenAI**) or any custom OpenAI-compatible endpoint + API key, test the connection, and pick a model.
+- Toggle **Parakeet MLX** vs **macOS Built-in** voice (**`⌥Space`** pauses/resumes voice globally), open the **Thinking Drawer (`⌘D`)** with live `model · TTFT · tok/s · cached%` telemetry, switch **Control Mode** (**Background: `AXPress` + Cursor Snap-Back** vs **Drive**), toggle **Thinking / Batch / Creative** modes, view the server log (`~/Library/Logs/FlashCUA-local.log`), or quit cleanly.
 
 ![FlashCUA Live Thinking Drawer Side Panel](../docs/local/flashcua-thinking-drawer.png)
 
@@ -59,7 +60,8 @@ tccutil reset Accessibility dev.openlive.mac
 ### Using the floating panel
 
 - **Type** an instruction into the pill and press **Return**.
-- Press **Escape** at any time to immediately stop the agent and release any held keys/mouse buttons.
+- Press **Escape** at any time — or simply **move your physical mouse** while FlashCUA is driving the cursor — to immediately stop/yield and release any held keys or mouse buttons.
+- Press **`⌥Space`** globally to pause or resume voice listening.
 - Hover over the pill and click **×** to pause; click **×** again while paused to quit.
 - For **high-accuracy low-latency local voice (Parakeet MLX)** (~50–60 ms transcription on Apple Silicon):
   ```bash
@@ -105,14 +107,16 @@ live/local.sh --build --open
 | `--coords` | `auto` | `auto` (`1280x736`→`1279,735` for Qwen4; `0..999` for Glimmer/others), `1000`, `qwen4`, or `WxH` |
 | `--batch` | *(off)* | Allow chaining multiple RIL events with `>` in one turn (`one=False`) |
 | `--creative` | *(off)* | Enables `--batch`, spatial planning in thoughts, and `medium` thinking (for drawing/canvas tasks) |
-| `--max-images` | `6` | Max screenshots kept in context before batch-collapsing older ones |
-| `--small` | `448x308` | Downscaled resolution for older screenshots in history |
+| `--max-images` | `8` | Max immutable screenshots kept in context before batch-collapsing older ones to `GONE` |
+| `--max-turns` | `40` | Max conversation turns retained before batch-trimming down to half |
+| `--small` | `448x308` | Downscaled resolution for fallback thumbnails |
 | `--jpeg-quality` | `90` | JPEG quality for screenshots sent to the local VLM |
+| `--settle-ms` | `450` | Wait this many ms after an action and require a post-settle frame so UI/game animations finish |
 | `--port` | `9000` | Local QUIC/TCP rendezvous port (`LIVE_PORT`) |
 | `--asr` | `none` | Local server-side ASR: `none`, `parakeet` (`parakeet-mlx`), or `openai` (`/v1/audio/transcriptions`) |
 | `--asr-model` | auto | ASR model ID (`mlx-community/parakeet-tdt-0.6b-v2` for Parakeet, `whisper-1` for OpenAI) |
 | `--asr-silence-ms` | `550` | End-of-sentence silence cutoff in ms (extends to `1200 ms` on incomplete clauses) |
-| `--no-prime` | *(off)* | Disable speech-triggered vision KV-cache priming |
+| `--prime` | *(off)* | Opt-in speech-triggered vision KV-cache priming (best on fast sub-1s models) |
 | `--debug` | *(off)* | Log model thinking traces to the server log (or toggle live with `touch ~/live/debug`) |
 | `--max-log-mb` | `5.0` | Max size in MB for redirected server log files before trimming oldest lines in place |
 | `--log-dir` | *(off)* | Directory to save session JSON logs |
