@@ -408,7 +408,8 @@ class LocalSession:
 
         self.turns: list[Turn] = []
         self.cut = 0
-        self.full_from = 0
+        self.recent_sigs: list[tuple[str, np.ndarray | None]] = []
+        self.last_usage: dict[str, Any] = {}
         self.log: list[dict[str, Any]] = []
         self.task_start: float | None = None
         self.task_steps = 0
@@ -582,6 +583,7 @@ class LocalSession:
             self.said.clear()
             self.stopped = True
             self.pressed = []
+            self.recent_sigs.clear()
             if self.asr is not None:
                 self.asr.reset()
             print("[ctrl] stopped by user", flush=True)
@@ -675,28 +677,27 @@ class LocalSession:
     def _build_messages(self, f: Frame | None, say: str, stamp: str, override_b64: str | None = None) -> list[dict[str, Any]]:
         msgs: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt}]
         max_images = int(self.cfg["max_images"])
-        # Batch-shrink full->small and batch-collapse old images only when the window fills,
-        # so the prefix stays 100% byte-identical between consecutive turns for KV-cache hits.
-        full_count = sum(1 for tr in self.turns[self.full_from:] if tr.frame_full_b64 is not None)
-        if full_count >= max(2, max_images // 2):
-            self.full_from = len(self.turns)
-        active_imgs = sum(1 for tr in self.turns[self.cut:] if tr.frame_small_b64 is not None) + (1 if f is not None else 0)
+        # Keep active screenshots immutable (never rewrite FULL -> SMALL mid-window) and
+        # batch-collapse older turns straight to GONE only when the window fills, so every
+        # turn between compactions hits the local backend's KV prefix cache at 100%.
+        active_imgs = sum(1 for tr in self.turns[self.cut:] if tr.frame_full_b64 is not None or tr.frame_small_b64 is not None) + (1 if f is not None else 0)
         if active_imgs > max_images:
             keep = max(1, max_images // 2)
             kept = 1 if f is not None else 0
             new_cut = len(self.turns)
             while new_cut > self.cut and kept < keep:
                 new_cut -= 1
-                if self.turns[new_cut].frame_small_b64 is not None:
+                if self.turns[new_cut].frame_full_b64 is not None or self.turns[new_cut].frame_small_b64 is not None:
                     kept += 1
             self.cut = new_cut
 
         for i, turn in enumerate(self.turns):
             parts: list[dict[str, Any]] = []
-            if turn.frame_small_b64 is not None and i >= self.cut:
-                img_url = turn.frame_full_b64 if (i >= self.full_from and turn.frame_full_b64 is not None) else turn.frame_small_b64
+            has_img = turn.frame_full_b64 is not None or turn.frame_small_b64 is not None
+            if has_img and i >= self.cut:
+                img_url = turn.frame_full_b64 or turn.frame_small_b64
                 parts.append({"type": "image_url", "image_url": {"url": img_url}})
-            elif turn.frame_small_b64 is not None:
+            elif has_img:
                 parts.append({"type": "text", "text": GONE})
             text = "\n".join(x for x in (turn.stamp, turn.say) if x)
             if text:
@@ -724,12 +725,14 @@ class LocalSession:
             "top_p": float(self.cfg["top_p"]),
             "stream": True,
         }
-        thinking = self.cfg["thinking"]
-        if use_extra and thinking != "auto":
-            if thinking == "off":
-                body["chat_template_kwargs"] = {"enable_thinking": False}
-            else:
-                body["reasoning_effort"] = thinking
+        if use_extra:
+            body["stream_options"] = {"include_usage": True}
+            thinking = self.cfg["thinking"]
+            if thinking != "auto":
+                if thinking == "off":
+                    body["chat_template_kwargs"] = {"enable_thinking": False}
+                else:
+                    body["reasoning_effort"] = thinking
         return body
 
     def _send(self) -> None:
@@ -739,6 +742,7 @@ class LocalSession:
         url = f"{self.cfg['base_url'].rstrip('/')}/chat/completions"
         headers = {"Authorization": f"Bearer {self.cfg['api_key']}"} if self.cfg.get("api_key") else {}
 
+        self.last_usage = {}
         for attempt in range(2):
             body = self._request_body(messages, use_extra=self.extra_kwargs_supported)
             async with self.client.stream("POST", url, json=body, headers=headers) as resp:
@@ -760,6 +764,8 @@ class LocalSession:
                         chunk = json.loads(data)
                     except json.JSONDecodeError:
                         continue
+                    if isinstance(chunk.get("usage"), dict):
+                        self.last_usage = chunk["usage"]
                     choices = chunk.get("choices") or []
                     if not choices:
                         continue
@@ -915,12 +921,35 @@ class LocalSession:
         if not idle and not draw:
             self.need, self.need_at = self.n, t_end
 
+        if say:
+            self.recent_sigs.clear()
         if re.search(r"(^|[>«])(done|fail|answer)!", "«" + body):
             self.resting = True
+            self.recent_sigs.clear()
+        elif not idle and body:
+            # Stuck-loop detector: if the exact same RIL action runs 3x in a row with <1.5/255
+            # mean pixel change on screen, pause cleanly and notify the UI.
+            thumb = f.rgb[::46, ::80].mean(axis=2).astype(np.float32) if f is not None else None
+            self.recent_sigs.append((body, thumb))
+            del self.recent_sigs[:-3]
+            if len(self.recent_sigs) == 3 and all(s[0] == body for s in self.recent_sigs):
+                thumbs = [s[1] for s in self.recent_sigs if s[1] is not None]
+                if len(thumbs) == 3 and float(np.abs(thumbs[2] - thumbs[0]).mean()) < 1.5 and float(np.abs(thumbs[2] - thumbs[1]).mean()) < 1.5:
+                    self.resting = True
+                    self.recent_sigs.clear()
+                    print(f"[stuck] action {body!r} repeated 3x with unchanged screen — pausing", flush=True)
+                    self.link.send(wire.LOG, wire.ctrl(stuck=True))
         self.hold = t_end + (0.0 if idle else self.settle)
 
         ttft = (t_first - t_p) if t_first else 0.0
         total = t_end - t_p
+        decode_s = max(0.001, (t_end - t_first) / 1e3) if t_first and t_end > t_first else 0.0
+        usage = self.last_usage or {}
+        prompt_tok = int(usage.get("prompt_tokens") or 0)
+        comp_tok = int(usage.get("completion_tokens") or 0)
+        p_details = usage.get("prompt_tokens_details") or {}
+        cached_tok = int(p_details.get("cached_tokens") or usage.get("cached_tokens") or 0)
+        tok_s = round(comp_tok / decode_s, 1) if comp_tok > 0 and decode_s > 0 else 0.0
         self.task_steps += 1
         if idle:
             self.task_noops += 1
@@ -929,7 +958,9 @@ class LocalSession:
         debug_on = bool(self.cfg.get("debug")) or Path("~/live/debug").expanduser().exists()
         if debug_on and thought.strip():
             print(f"[think {self.n:3d}] {thought.strip()}", flush=True)
-        print(f"[turn {self.n:3d}] ttft={ttft:5.0f}ms total={total:5.0f}ms act={act[3]!r}", flush=True)
+        cache_note = f" cached={cached_tok}/{prompt_tok} ({cached_tok*100//prompt_tok}%)" if prompt_tok > 0 and cached_tok > 0 else ""
+        tps_note = f" {tok_s:.1f}tok/s" if tok_s > 0 else ""
+        print(f"[turn {self.n:3d}] ttft={ttft:5.0f}ms total={total:5.0f}ms{tps_note}{cache_note} act={act[3]!r}", flush=True)
         _trim_stdout_log(float(self.cfg.get("max_log_mb", 5.0)))
 
         summary = None
@@ -957,6 +988,11 @@ class LocalSession:
             say=say,
             stamp=stamp,
             rtt=self.link.rtt(),
+            model=self.cfg["model"],
+            prompt_tokens=prompt_tok,
+            completion_tokens=comp_tok,
+            cached_tokens=cached_tok,
+            tok_s=tok_s,
             **({"summary": summary} if summary else {}),
         )
         self.log.append(rec)
@@ -977,8 +1013,6 @@ class LocalSession:
                     del self.turns[drop]
                     if drop < self.cut:
                         self.cut = max(0, self.cut - 1)
-                    if drop < self.full_from:
-                        self.full_from = max(0, self.full_from - 1)
 
 
 def write_endpoint_file(path: Path, port: int, key: str, asr_enabled: bool = False) -> None:
@@ -1134,7 +1168,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--thinking", choices=["off", "low", "medium", "high", "auto"], default=os.environ.get("FLASHCUA_THINKING", "auto"), help="Reasoning mode (default: auto -> low for Qwen4/Glimmer, medium with --creative, off for others)")
     p.add_argument("--batch", action="store_true", help="Allow chaining multiple RIL events with > in one turn (sets one=False)")
     p.add_argument("--creative", action="store_true", help="Enable batched RIL + spatial planning in thoughts + medium thinking (best for drawing/complex multi-step UI)")
-    p.add_argument("--max-images", type=int, default=6, help="Max screenshots kept in context before batch-collapsing older ones (default: 6)")
+    p.add_argument("--max-images", type=int, default=8, help="Max screenshots kept in context before batch-collapsing older ones (default: 8)")
     p.add_argument("--max-turns", type=int, default=40, help="Max conversation turns retained in history (default: 40)")
     p.add_argument("--small", default="448x308", help="Downscaled WxH size for older screenshots in history (default: 448x308)")
     p.add_argument("--jpeg-quality", type=int, default=90, help="JPEG quality for screenshots (default: 90)")

@@ -19,6 +19,7 @@ import SwiftUI
     @Published var liveThought: String = ""
     @Published var liveActive: Bool = false
     @Published var passThrough: Bool = false
+    @Published var telemetry: String = ""
 
     func resetTurn(_ turn: Int) {
         liveTurn = turn
@@ -40,7 +41,18 @@ import SwiftUI
         let end = (rec["end"] as? Double) ?? 0
         let ttft = first > p ? Int((first - p).rounded()) : 0
         let total = end > p ? Int((end - p).rounded()) : 0
-        let timing = "TTFT \(ttft)ms · total \(total)ms"
+        let tokS = (rec["tok_s"] as? Double) ?? 0
+        let promptTok = (rec["prompt_tokens"] as? Int) ?? 0
+        let cachedTok = (rec["cached_tokens"] as? Int) ?? 0
+        let modelName = ((rec["model"] as? String) ?? "").split(separator: "/").last.map(String.init) ?? ""
+        var parts: [String] = []
+        if !modelName.isEmpty { parts.append(modelName) }
+        if ttft > 0 { parts.append(ttft >= 1000 ? String(format: "%.1fs TTFT", Double(ttft) / 1000.0) : "\(ttft)ms TTFT") }
+        if tokS > 0 { parts.append(String(format: "%.0f tok/s", tokS)) }
+        if promptTok > 0 && cachedTok > 0 { parts.append("\(cachedTok * 100 / promptTok)% cached") }
+        if !parts.isEmpty { telemetry = parts.joined(separator: " · ") }
+        var timing = "TTFT \(ttft)ms · total \(total)ms"
+        if tokS > 0 { timing += String(format: " · %.0f t/s", tokS) }
         entries.append(Entry(id: n, thought: thought, action: act, timing: timing))
         if entries.count > 30 { entries.removeFirst(entries.count - 30) }
         liveThought = ""
@@ -51,6 +63,7 @@ import SwiftUI
         entries.removeAll()
         liveThought = ""
         liveActive = false
+        telemetry = ""
     }
 }
 
@@ -89,6 +102,20 @@ struct DebugDrawerView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .background(Color.white.opacity(0.05))
+
+            if !store.telemetry.isEmpty {
+                HStack(spacing: 6) {
+                    Text(store.telemetry)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.62, green: 0.85, blue: 1.0))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.03))
+            }
 
             Divider().overlay(Color.white.opacity(0.1))
 
