@@ -338,10 +338,10 @@ import Foundation
         creativeItem.state = creativeMode ? .on : .off
         menu.addItem(creativeItem)
 
-        // Control Mode submenu (Background multi-app vs Drive hardware cursor)
+        // Control Mode submenu (Background AXPress + snap-back vs Drive hardware cursor)
         let ctrlMenu = NSMenu()
         for (id, label) in [
-            ("background", "Background (Own Cursor — Multi-App)"),
+            ("background", "Background (AXPress + Cursor Snap-Back)"),
             ("drive", "Drive (Hardware Cursor — Games & Drawing)")
         ] {
             let ci = NSMenuItem(title: label, action: #selector(pickControlMode(_:)), keyEquivalent: "")
