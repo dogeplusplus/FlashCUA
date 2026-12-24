@@ -40,6 +40,7 @@ import SwiftUI
 
     func start() {
         hands = Hands(area: { [eyes] in eyes.area }, pid: testWindow); let d = UserDefaults.standard
+        hands.controlMode = Hands.ControlMode(rawValue: d.string(forKey: "local_control_mode") ?? "") ?? .background
         // the agent's own cursor and drawings (defaults: overlay, keep_pointer, lead ms, glide ms)
         hands.keepPointer = testWindow == nil && d.object(forKey: "keep_pointer") as? Bool ?? true; hands.lead = d.object(forKey: "lead") as? Double ?? 0; Overlay.shared.glide = (d.object(forKey: "glide") as? Double ?? 120) / 1000
         if hands.keepPointer { let h = hands!; Eyes.agent = { h.pointer } }
@@ -60,7 +61,11 @@ import SwiftUI
         ears.onWords = { w in Task { @MainActor in if self.listening { self.words = w } } }
         ears.onSentence = { t, last, end in Task { @MainActor in if self.listening { self.say(t, at: end) } } }
         ears.local = UserDefaults.standard.string(forKey: "voice") == "mac"; ears.onPcm = { d, t in Task { @MainActor in guard self.listening else { return }; self.level = min(1, Model.loudness(d) / 5000); if let s = self.session { for (d, t) in self.early { s.audio(d, t) }; self.early = []; s.audio(d, t) } else { self.early.append((d, t)); if self.early.count > 500 { self.early.removeFirst() } } } }
-        key = StopKey({ [weak self] in self?.stop() }, onMic: { [weak self] in self?.micButton() })
+        key = StopKey(
+            { [weak self] in self?.stop() },
+            onMic: { [weak self] in self?.micButton() },
+            onMouseMove: { [weak self] p in self?.handleUserMouseMove(p) }
+        )
         eyes.onBlind = { [weak self] in Task { @MainActor in self?.seeAgain() } }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.seeAgain(); if opt("shots") == nil, let p = LiveApp.panel, !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(p.frame) }) { LiveApp.home() } } }
         ears.onDead = { [weak self] d in Task { @MainActor in guard let self, self.running, self.listening else { return }; self.micSays(d ? (Model.lidClosed ? "The microphone is off: the Mac's lid is closed. Open it, or choose another microphone. Typing works." : "The microphone gives no sound at all. Typing works.") : nil) } }
@@ -246,6 +251,14 @@ import SwiftUI
         else if mic { mute() }
         else { mic = true; hear() }
     }
+    func setControlMode(_ mode: Hands.ControlMode) {
+        hands?.controlMode = mode
+    }
+    private func handleUserMouseMove(_ p: CGPoint) {
+        guard state == .working, let h = hands, h.shouldYieldOnUserMouseMove(at: p) else { return }
+        stop()
+        action = "yielded — you took the mouse"
+    }
     func close() { if state == .off { NSApp.terminate(nil) } else { toggle() } }
     func stop() {
         // Escape is global, including while the panel is paused. Only a
@@ -281,19 +294,28 @@ import SwiftUI
 
 }
 
-/// Esc pressed by the user (not by us) stops everything at once; Option+Space toggles voice listening globally.
+/// Esc pressed by the user (not by us) stops everything at once; Option+Space toggles voice listening globally;
+/// physical mouse movement during hardware-pointer control yields immediately.
 final class StopKey {
-    private var tap: CFMachPort?; fileprivate let hit: () -> Void; fileprivate let onMic: (() -> Void)?
-    init(_ hit: @escaping () -> Void, onMic: (() -> Void)? = nil) {
-        self.hit = hit; self.onMic = onMic
-        tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: 1 << CGEventType.keyDown.rawValue, callback: { _, _, e, me in
+    private var tap: CFMachPort?; fileprivate let hit: () -> Void; fileprivate let onMic: (() -> Void)?; fileprivate let onMouseMove: ((CGPoint) -> Void)?
+    init(_ hit: @escaping () -> Void, onMic: (() -> Void)? = nil, onMouseMove: ((CGPoint) -> Void)? = nil) {
+        self.hit = hit; self.onMic = onMic; self.onMouseMove = onMouseMove
+        let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.mouseMoved.rawValue)
+        tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: mask, callback: { _, type, e, me in
             if e.getIntegerValueField(.eventSourceUserData) != Hands.mark {
-                let code = e.getIntegerValueField(.keyboardEventKeycode)
-                let flags = e.flags
                 let m = Unmanaged<StopKey>.fromOpaque(me!).takeUnretainedValue()
-                if code == 53 { DispatchQueue.main.async { m.hit() } }
-                else if code == 49, flags.contains(.maskAlternate), !flags.contains(.maskCommand), !flags.contains(.maskControl), let onMic = m.onMic {
-                    DispatchQueue.main.async { onMic() }
+                if type == .mouseMoved {
+                    if let onMouseMove = m.onMouseMove {
+                        let p = e.location
+                        DispatchQueue.main.async { onMouseMove(p) }
+                    }
+                } else {
+                    let code = e.getIntegerValueField(.keyboardEventKeycode)
+                    let flags = e.flags
+                    if code == 53 { DispatchQueue.main.async { m.hit() } }
+                    else if code == 49, flags.contains(.maskAlternate), !flags.contains(.maskCommand), !flags.contains(.maskControl), let onMic = m.onMic {
+                        DispatchQueue.main.async { onMic() }
+                    }
                 }
             }
             return Unmanaged.passUnretained(e) }, userInfo: Unmanaged.passUnretained(self).toOpaque())
