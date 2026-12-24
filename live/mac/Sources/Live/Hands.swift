@@ -8,9 +8,8 @@ final class Hands {
     var units = (999.0, 999.0)                // the largest X and Y; the server says which
     let pid: pid_t?                           // only to this process, without moving the real pointer (tests); nil: the whole machine
     let dry: Bool
-    /// background: dynamically route clicks/scrolls/keys to the app PID under (x, y) via AXUIElement / postToPid without moving the user's cursor;
-    ///             auto-escalate drags/paths to hardware pointer with cursor restore.
-    /// drive:      full hardware CGEvent control (best for games and drag-heavy canvases).
+    /// background: try zero-cursor AXPress on native controls first; fall back to hardware click + instant cursor snap-back.
+    /// drive:      full hardware CGEvent control without cursor snap-back (best for games and drag-heavy canvases).
     var controlMode: ControlMode = .background
     static let mark: Int64 = 0x4C495645       // on every event of ours, so that the stop key only reacts to the user's
     private let q = DispatchQueue(label: "hands", qos: .userInteractive), src = CGEventSource(stateID: .hidSystemState)
@@ -114,17 +113,8 @@ final class Hands {
     private func click(_ p: CGPoint?, _ b: CGMouseButton, _ n: Int, _ f: CGEventFlags) {
         let (d, u): (CGEventType, CGEventType) = b == .left ? (.leftMouseDown, .leftMouseUp) : b == .right ? (.rightMouseDown, .rightMouseUp) : (.otherMouseDown, .otherMouseUp)
         if let p { at = p }
-        if controlMode == .background && pid == nil, let hitPid = pidAt(at) {
-            targetPid = hitPid
-            if b == .left && n == 1 && f.isEmpty && axPress(at, pid: hitPid) {
-                return
-            }
-            for k in 1...n {
-                mouse(d, b, Int64(k), f, to: hitPid)
-                gap(20)
-                mouse(u, b, Int64(k), f, to: hitPid)
-                if k < n { gap(25) }
-            }
+        if controlMode == .background && pid == nil && b == .left && n == 1 && f.isEmpty,
+           let hitPid = pidAt(at), axPress(at, pid: hitPid) {
             return
         }
         if p != nil { mouse(.mouseMoved, .left, 0, f); gap(20) }
@@ -158,7 +148,7 @@ final class Hands {
         guard case .event(let name, let a, let held) = s else { if case .text(let t) = s { tell("type", [], t); type(t) }; return }
         let p = places(name, a); tell(name, p, label(name, a, held))
         if lead > 0, !p.isEmpty, Hands.pointing.contains(name) { gap(lead) }
-        let needsRestore = controlMode == .drive ? Hands.restoring.contains(name) : (name == "drag" || name == "path")
+        let needsRestore = Hands.restoring.contains(name)
         let user = keepPointer && needsRestore ? userPointer() : nil
         let f = flags(held).union(heldFlags)
         if !held.isEmpty, name != "key" { hold(f) { act(name, a, f) } } else { act(name, a, f) }
@@ -226,18 +216,13 @@ final class Hands {
             gap(10); mouse(.leftMouseUp, .left, 1, f)
         case "scroll":
             guard let n = a.first.flatMap(Double.init) else { return }
-            if let p = point(a, 1) {
-                at = p
-                if controlMode == .drive || pid != nil { mouse(.mouseMoved, .left, 0, f); gap(1) }
-            }
-            let bgPid = (controlMode == .background && pid == nil) ? (pidAt(at) ?? targetPid) : nil
-            if let bgPid { targetPid = bgPid }
-            let e = CGEvent(scrollWheelEvent2Source: src, units: .line, wheelCount: 1, wheel1: Int32(min(max(n * 3, -300), 300)), wheel2: 0, wheel3: 0); e?.location = at; e?.flags = f; post(e, to: bgPid)
+            if let p = point(a, 1) { at = p; mouse(.mouseMoved, .left, 0, f); gap(1) }
+            let e = CGEvent(scrollWheelEvent2Source: src, units: .line, wheelCount: 1, wheel1: Int32(min(max(n * 3, -300), 300)), wheel2: 0, wheel3: 0); e?.location = at; e?.flags = f; post(e)
         case "key": press(a)
         default: break                        // noop, pause, answer: nothing for the hands
         }
     }
-    private func keyTargetPid() -> pid_t? { (controlMode == .background && pid == nil) ? targetPid : nil }
+    private func keyTargetPid() -> pid_t? { nil }
     private func type(_ t: String) {
         let kpid = keyTargetPid()
         for line in t.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
